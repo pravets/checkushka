@@ -32,13 +32,40 @@ import org.eclipse.jetty.server.ServerConnector;
  *
  * <p>Клиент подключается к {@code http://<host>:<port>/mcp}. Сервер stateless по отношению
  * к файловой системе: проекты регистрируются инструментами и живут в памяти процесса.
+ *
+ * <p>Сервер не имеет аутентификации, поэтому по умолчанию слушает только loopback
+ * ({@link #DEFAULT_HOST}). Нелокальный listen допустим только за аутентифицирующим
+ * reverse proxy либо в доверенной сети и требует явного opt-in у вызывающего кода.
  */
 public final class HttpTransportServer {
 
   /** Путь MCP-эндпоинта по умолчанию. */
   public static final String DEFAULT_PATH = "/mcp";
 
+  /** Интерфейс прослушивания по умолчанию: только loopback. */
+  public static final String DEFAULT_HOST = "127.0.0.1";
+
   private HttpTransportServer() {
+  }
+
+  /**
+   * Проверяет, что хост является loopback-адресом ({@code 127.*}, {@code ::1}, {@code localhost}).
+   *
+   * <p>Проверка fail-closed: адреса «всех интерфейсов» ({@code 0.0.0.0}, {@code ::}),
+   * неразрешимые имена и {@code null} считаются нелокальными.
+   *
+   * @param host интерфейс прослушивания
+   * @return {@code true}, если хост — loopback
+   */
+  public static boolean isLoopback(String host) {
+    if (host == null || host.isBlank()) {
+      return false;
+    }
+    try {
+      return java.net.InetAddress.getByName(host).isLoopbackAddress();
+    } catch (java.net.UnknownHostException e) {
+      return false;
+    }
   }
 
   /**

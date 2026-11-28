@@ -142,6 +142,14 @@ class CliCommandsTest {
     assertThat(exitCode).isEqualTo(2);
   }
 
+  @Test
+  void mcpRejectsNonLoopbackListenWithoutOptIn() {
+    var exitCode = Main.createCommandLine()
+      .execute("mcp", "--protocol", "streamable", "--server.host", "0.0.0.0");
+
+    assertThat(exitCode).isEqualTo(2);
+  }
+
   private static String run(String... args) {
     var buffer = new ByteArrayOutputStream();
     var original = System.out;
