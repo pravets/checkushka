@@ -20,6 +20,7 @@
  */
 package ru.pravets.checkushka.core.source;
 
+import com.github._1c_syntax.bsl.types.MDOType;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +38,12 @@ import javax.xml.stream.XMLStreamException;
  *   <li>Designer: {@code <ChildObjects><CommonModule>Имя</CommonModule>...</ChildObjects>};</li>
  *   <li>EDT: прямые дети корня вида {@code <commonModules>CommonModule.Имя</commonModules>}.</li>
  * </ul>
+ *
+ * <p>В EDT учитываются только элементы коллекций дочерних объектов: имя XML-элемента
+ * должно совпадать с именем группы распознанного типа ({@code MDOType.groupName}).
+ * Служебные ссылки ({@code defaultLanguage}, {@code default*Form} и т.п.) в порядок
+ * не входят. Элементы с нераспознанными типами принимаются, чтобы не потерять
+ * проверку порядка для видов метаданных, которых ещё нет в библиотеке.
  */
 public final class SourceOrderReader {
 
@@ -148,7 +155,7 @@ public final class SourceOrderReader {
             }
             case XMLStreamConstants.END_ELEMENT -> {
               if (depth == 2 && currentElement != null) {
-                addEdtEntry(entries, text.toString().trim(), currentLine);
+                addEdtEntry(entries, currentElement, text.toString().trim(), currentLine);
                 currentElement = null;
               }
               depth--;
@@ -165,16 +172,31 @@ public final class SourceOrderReader {
     return new SourceOrder(file, SourceFormat.EDT, entries);
   }
 
-  private static void addEdtEntry(List<SourceOrder.Entry> entries, String text, int line) {
+  private static void addEdtEntry(List<SourceOrder.Entry> entries, String element, String text, int line) {
     var dot = text.indexOf('.');
     if (dot <= 0 || dot == text.length() - 1) {
       return;
     }
     var type = text.substring(0, dot);
     var name = text.substring(dot + 1);
-    if (Character.isUpperCase(type.charAt(0))) {
-      entries.add(new SourceOrder.Entry(type, name, line));
+    if (!Character.isUpperCase(type.charAt(0)) || !isChildObjectsElement(element, type)) {
+      return;
     }
+    entries.add(new SourceOrder.Entry(type, name, line));
+  }
+
+  /**
+   * Определяет, является ли EDT-элемент коллекцией дочерних объектов.
+   *
+   * <p>Для распознанного типа имя элемента должно совпадать с именем его группы
+   * ({@code MDOType.groupName}), чтобы служебные ссылки ({@code defaultLanguage},
+   * {@code default*Form}) не попадали в порядок. Нераспознанные типы принимаются:
+   * это защищает от потери порядка для видов метаданных, которых ещё нет в библиотеке.
+   */
+  private static boolean isChildObjectsElement(String element, String type) {
+    return MDOType.fromValue(type)
+      .map(mdoType -> !mdoType.groupName().isEmpty() && element.equalsIgnoreCase(mdoType.groupName()))
+      .orElse(true);
   }
 
   private static XMLInputFactory newFactory() {
