@@ -112,19 +112,28 @@ public final class CheckushkaMcp {
         Thread.currentThread().join();
       }
       case "streamable" -> {
-        var hostError = validateListenHost(host, allowRemote);
+        // Хост резолвится один раз: проверка loopback, предупреждение и привязка
+        // используют один и тот же адрес, иначе между проверкой и привязкой DNS
+        // может измениться (TOCTOU)
+        var address = HttpTransportServer.resolve(host);
+        if (address == null) {
+          System.err.println("Не удалось разрешить интерфейс прослушивания: " + host);
+          return 2;
+        }
+        var hostError = validateListenHost(address, allowRemote);
         if (hostError != null) {
           System.err.println(hostError);
           return 2;
         }
-        if (!HttpTransportServer.isLoopback(host)) {
-          System.err.println("ВНИМАНИЕ: сервер слушает нелокальный интерфейс " + host
+        var boundHost = address.getHostAddress();
+        if (!address.isLoopbackAddress()) {
+          System.err.println("ВНИМАНИЕ: сервер слушает нелокальный интерфейс " + boundHost
             + " без аутентификации. Публикуйте его только за аутентифицирующим"
             + " reverse proxy или в доверенной сети.");
         }
-        var jetty = HttpTransportServer.start(host, port, path);
+        var jetty = HttpTransportServer.start(boundHost, port, path);
         System.err.println(SERVER_NAME + " " + Checkushka.version()
-          + " слушает http://" + host + ":" + HttpTransportServer.port(jetty) + path);
+          + " слушает http://" + urlHost(address) + ":" + HttpTransportServer.port(jetty) + path);
         jetty.join();
       }
       default -> {
@@ -171,12 +180,39 @@ public final class CheckushkaMcp {
    * @return сообщение об ошибке или {@code null}, если listen разрешён
    */
   static String validateListenHost(String host, boolean allowRemote) {
-    if (HttpTransportServer.isLoopback(host) || allowRemote) {
+    var address = HttpTransportServer.resolve(host);
+    if (address == null) {
+      return "Не удалось разрешить интерфейс прослушивания: " + host;
+    }
+    return validateListenHost(address, allowRemote);
+  }
+
+  /**
+   * Проверяет уже разрешённый адрес прослушивания.
+   *
+   * @param address     адрес прослушивания
+   * @param allowRemote разрешить нелокальный listen
+   * @return сообщение об ошибке или {@code null}, если listen разрешён
+   */
+  static String validateListenHost(java.net.InetAddress address, boolean allowRemote) {
+    if (address.isLoopbackAddress() || allowRemote) {
       return null;
     }
-    return "Нелокальный listen (" + host + ") запрещён: у сервера нет аутентификации."
+    return "Нелокальный listen (" + address.getHostAddress() + ") запрещён:"
+      + " у сервера нет аутентификации."
       + " Используйте --allow-remote-access только за аутентифицирующим reverse proxy"
       + " или в доверенной сети.";
+  }
+
+  /**
+   * Форматирует адрес для URL: IPv6-литералы заключаются в квадратные скобки.
+   *
+   * @param address адрес прослушивания
+   * @return host-часть URL
+   */
+  static String urlHost(java.net.InetAddress address) {
+    var host = address.getHostAddress();
+    return address instanceof java.net.Inet6Address ? "[" + host + "]" : host;
   }
 
   private static String option(String[] args, String name, String defaultValue) {

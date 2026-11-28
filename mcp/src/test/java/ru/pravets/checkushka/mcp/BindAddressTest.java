@@ -49,7 +49,8 @@ class BindAddressTest {
 
   @Test
   void nullHostIsNotLoopback() {
-    assertThat(HttpTransportServer.isLoopback(null)).isFalse();
+    assertThat(HttpTransportServer.isLoopback((String) null)).isFalse();
+    assertThat(HttpTransportServer.resolve(null)).isNull();
   }
 
   @Test
@@ -71,6 +72,22 @@ class BindAddressTest {
       HttpTransportServer.DEFAULT_PATH, "0.0.0.0", false);
 
     assertThat(exitCode).isEqualTo(2);
+  }
+
+  @Test
+  void runRejectsUnresolvableHost() throws Exception {
+    var exitCode = CheckushkaMcp.run("streamable", 0,
+      HttpTransportServer.DEFAULT_PATH, "nonexistent.invalid.example", true);
+
+    assertThat(exitCode).isEqualTo(2);
+  }
+
+  @Test
+  void urlHostBracketsIpv6Literal() throws Exception {
+    assertThat(CheckushkaMcp.urlHost(java.net.InetAddress.getByName("::1")))
+      .startsWith("[").endsWith("]");
+    assertThat(CheckushkaMcp.urlHost(java.net.InetAddress.getByName("127.0.0.1")))
+      .isEqualTo("127.0.0.1");
   }
 
   @Test

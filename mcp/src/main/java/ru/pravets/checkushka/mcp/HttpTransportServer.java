@@ -58,13 +58,37 @@ public final class HttpTransportServer {
    * @return {@code true}, если хост — loopback
    */
   public static boolean isLoopback(String host) {
+    return isLoopback(resolve(host));
+  }
+
+  /**
+   * Проверяет, что адрес является loopback.
+   *
+   * @param address адрес или {@code null}
+   * @return {@code true}, если адрес — loopback
+   */
+  public static boolean isLoopback(java.net.InetAddress address) {
+    return address != null && address.isLoopbackAddress();
+  }
+
+  /**
+   * Разрешает имя интерфейса в адрес.
+   *
+   * <p>Вызывающий код обязан резолвить хост один раз и использовать один и тот же адрес
+   * и для проверки loopback, и для привязки: иначе между проверкой и привязкой DNS
+   * может измениться (TOCTOU).
+   *
+   * @param host интерфейс прослушивания
+   * @return адрес или {@code null}, если имя не разрешилось
+   */
+  public static java.net.InetAddress resolve(String host) {
     if (host == null || host.isBlank()) {
-      return false;
+      return null;
     }
     try {
-      return java.net.InetAddress.getByName(host).isLoopbackAddress();
+      return java.net.InetAddress.getByName(host);
     } catch (java.net.UnknownHostException e) {
-      return false;
+      return null;
     }
   }
 
