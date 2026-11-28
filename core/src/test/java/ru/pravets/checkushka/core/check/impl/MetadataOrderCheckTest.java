@@ -22,12 +22,16 @@ package ru.pravets.checkushka.core.check.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import ru.pravets.checkushka.core.engine.PrefixMode;
 import ru.pravets.checkushka.core.source.SourceFormat;
 import ru.pravets.checkushka.core.source.SourceOrder;
+import ru.pravets.checkushka.core.source.SourceOrderReader;
 
 class MetadataOrderCheckTest {
 
@@ -155,6 +159,24 @@ class MetadataOrderCheckTest {
   @Test
   void emptyOrderProducesNothing() {
     assertThat(MetadataOrderCheck.analyze(order(), PrefixMode.NONE, List.of())).isEmpty();
+  }
+
+  @Test
+  void edtDefaultLanguageDoesNotBreakSortedLanguages(@TempDir Path tempDir) throws IOException {
+    var file = tempDir.resolve("Configuration.mdo");
+    Files.writeString(file, """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <mdclass:Configuration xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="00000000-0000-0000-0000-000000000001">
+        <name>Мини</name>
+        <defaultLanguage>Language.Русский</defaultLanguage>
+        <languages>Language.Английский</languages>
+        <languages>Language.Русский</languages>
+      </mdclass:Configuration>
+      """);
+
+    var order = SourceOrderReader.read(file, SourceFormat.EDT);
+
+    assertThat(MetadataOrderCheck.analyze(order, PrefixMode.NONE, List.of())).isEmpty();
   }
 
   private static SourceOrder order(SourceOrder.Entry... entries) {

@@ -87,6 +87,67 @@ class SourceOrderReaderTest {
   }
 
   @Test
+  void excludesEdtDefaultLanguageFromOrder() throws IOException {
+    var file = write("Configuration.mdo", """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <mdclass:Configuration xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="00000000-0000-0000-0000-000000000001">
+        <name>Мини</name>
+        <defaultLanguage>Language.Русский</defaultLanguage>
+        <languages>Language.Английский</languages>
+        <languages>Language.Русский</languages>
+      </mdclass:Configuration>
+      """);
+
+    var order = SourceOrderReader.read(file, SourceFormat.EDT);
+
+    assertThat(order.entries()).hasSize(2);
+    assertThat(order.entries()).extracting(SourceOrder.Entry::type)
+      .containsExactly("Language", "Language");
+    assertThat(order.entries()).extracting(SourceOrder.Entry::name)
+      .containsExactly("Английский", "Русский");
+  }
+
+  @Test
+  void excludesEdtDefaultFormsFromOrder() throws IOException {
+    var file = write("Configuration.mdo", """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <mdclass:Configuration xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="00000000-0000-0000-0000-000000000001">
+        <name>Мини</name>
+        <defaultReportForm>CommonForm.ФормаОтчёта</defaultReportForm>
+        <defaultConstantsForm>CommonForm.ФормаКонстант</defaultConstantsForm>
+        <commonForms>CommonForm.ФормаКонстант</commonForms>
+        <commonForms>CommonForm.ФормаОтчёта</commonForms>
+      </mdclass:Configuration>
+      """);
+
+    var order = SourceOrderReader.read(file, SourceFormat.EDT);
+
+    assertThat(order.entries()).hasSize(2);
+    assertThat(order.entries()).extracting(SourceOrder.Entry::type)
+      .containsExactly("CommonForm", "CommonForm");
+    assertThat(order.entries()).extracting(SourceOrder.Entry::name)
+      .containsExactly("ФормаКонстант", "ФормаОтчёта");
+  }
+
+  @Test
+  void keepsUnknownEdtTypes() throws IOException {
+    var file = write("Configuration.mdo", """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <mdclass:Configuration xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="00000000-0000-0000-0000-000000000001">
+        <name>Мини</name>
+        <newKinds>NewKind.ВидА</newKinds>
+        <newKinds>NewKind.ВидБ</newKinds>
+      </mdclass:Configuration>
+      """);
+
+    var order = SourceOrderReader.read(file, SourceFormat.EDT);
+
+    assertThat(order.entries()).hasSize(2);
+    assertThat(order.entries()).extracting(SourceOrder.Entry::type)
+      .containsExactly("NewKind", "NewKind");
+  }
+
+  @Test
   void returnsEmptyOrderForMissingFile() {
     var order = SourceOrderReader.read(tempDir.resolve("нет-такого.xml"), SourceFormat.DESIGNER);
 
