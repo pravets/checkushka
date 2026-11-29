@@ -47,6 +47,8 @@ class ProjectLoaderTest {
     assertThat(project.format()).isEqualTo(SourceFormat.EDT);
     assertThat(project.order().format()).isEqualTo(SourceFormat.EDT);
     assertThat(project.configuration().getConfigurationSource()).isEqualTo(ConfigurationSource.EDT);
+    assertThat(project.layout().fileOf("Catalog.Ёлка"))
+      .hasValueSatisfying(file -> assertThat(file.toString()).endsWith(".mdo"));
   }
 
   @Test
@@ -59,6 +61,8 @@ class ProjectLoaderTest {
     assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
     assertThat(project.order().format()).isEqualTo(SourceFormat.DESIGNER);
     assertThat(project.configuration().getConfigurationSource()).isEqualTo(ConfigurationSource.DESIGNER);
+    assertThat(project.layout().fileOf("Catalog.Ёлка"))
+      .hasValueSatisfying(file -> assertThat(file.toString()).endsWith(".xml"));
   }
 
   @Test
@@ -125,10 +129,7 @@ class ProjectLoaderTest {
   private Path mixedTree() throws IOException, URISyntaxException {
     var root = tempDir.resolve("mixed");
     copyDir(dump("designer-yo"), root);
-    var edtConfiguration = dump("edt-yo").resolve(Path.of("src", "Configuration", "Configuration.mdo"));
-    var target = root.resolve(Path.of("src", "Configuration"));
-    Files.createDirectories(target);
-    Files.copy(edtConfiguration, target.resolve("Configuration.mdo"));
+    copyDir(dump("edt-yo").resolve("src"), root.resolve("src"));
     return root;
   }
 

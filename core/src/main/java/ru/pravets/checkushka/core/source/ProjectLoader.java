@@ -72,7 +72,8 @@ public final class ProjectLoader {
     var configurationFile = findConfigurationFile(path, requestedFormat);
 
     var format = detectFormat(configurationFile);
-    var solution = MDClasses.createSolution(modelRoot(configurationFile, format));
+    var sourceRoot = modelRoot(configurationFile, format);
+    var solution = MDClasses.createSolution(sourceRoot);
     if (solution.getMergedConfiguration().isEmpty()) {
       throw new ProjectException("Не удалось разобрать конфигурацию: " + configurationFile);
     }
@@ -85,7 +86,7 @@ public final class ProjectLoader {
     }
 
     return new Project(path, configurationFile, format, solution,
-      ProjectLayout.scan(path), SourceOrderReader.read(configurationFile, format));
+      ProjectLayout.scan(sourceRoot), SourceOrderReader.read(configurationFile, format));
   }
 
   /**
