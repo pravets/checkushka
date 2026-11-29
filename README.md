@@ -191,6 +191,7 @@ checkushka mcp --protocol streamable --server.port 8080
 ```sh
 checkushka mcp --protocol streamable --server.port 8080
 # эндпоинт: http://localhost:8080/mcp (путь меняется --mcp-path)
+# по умолчанию сервер слушает только loopback (127.0.0.1)
 ```
 
 ```json
@@ -202,6 +203,22 @@ checkushka mcp --protocol streamable --server.port 8080
     }
   }
 }
+```
+
+#### Безопасность
+
+У MCP-сервера нет аутентификации, поэтому по умолчанию он доступен только с локальной
+машины (`--server.host 127.0.0.1`). Нелокальный listen (`--server.host 0.0.0.0`) без флага
+`--allow-remote-access` отклоняется.
+
+Публиковать сервер в сеть можно только с `--allow-remote-access` и только за
+аутентифицирующим reverse proxy или в доверенной сети. Иначе любой клиент сети сможет
+читать метаданные и пути локальных проектов, удалять чужие регистрации рабочих папок
+и запускать ресурсоёмкие анализы (DoS по CPU/памяти):
+
+```sh
+checkushka mcp --protocol streamable --server.port 8080 \
+  --server.host 0.0.0.0 --allow-remote-access
 ```
 
 ## Релиз
