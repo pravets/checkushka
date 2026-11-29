@@ -69,10 +69,11 @@ public final class ProjectLoader {
       throw new ProjectException("Каталог не найден: " + path);
     }
 
-    var configurationFile = findConfigurationFile(path, requestedFormat);
+    var candidates = listConfigurationFiles(path);
+    var configurationFile = selectConfigurationFile(path, candidates, requestedFormat);
 
     var format = detectFormat(configurationFile);
-    var sourceRoot = modelRoot(configurationFile, format);
+    var sourceRoot = sourceRoot(path, candidates, configurationFile, format);
     var solution = MDClasses.createSolution(sourceRoot);
     if (solution.getMergedConfiguration().isEmpty()) {
       throw new ProjectException("Не удалось разобрать конфигурацию: " + configurationFile);
@@ -90,25 +91,35 @@ public final class ProjectLoader {
   }
 
   /**
-   * Ищет файл конфигурации, согласованный с запрошенным форматом.
+   * Возвращает все файлы конфигураций ({@code Configuration.xml} и {@code Configuration.mdo})
+   * в корне и подкаталогах глубиной до {@link #MAX_SEARCH_DEPTH}.
+   */
+  private static List<Path> listConfigurationFiles(Path root) {
+    try (var stream = Files.walk(root, MAX_SEARCH_DEPTH)) {
+      return stream
+        .filter(Files::isRegularFile)
+        .filter(path -> matchesRequestedFormat(path.getFileName().toString(), SourceFormat.AUTO))
+        .toList();
+    } catch (IOException e) {
+      throw new ProjectException("Не удалось прочитать каталог проекта: " + root, e);
+    }
+  }
+
+  /**
+   * Выбирает файл конфигурации, согласованный с запрошенным форматом.
    *
    * <p>Явный формат фильтрует кандидатов по имени файла: {@code DESIGNER} —
    * только {@code Configuration.xml}, {@code EDT} — только {@code Configuration.mdo}.
    * Из оставшихся выбирается ближайший к корню; несколько кандидатов одинаковой
    * глубины — ошибка неоднозначности, чтобы выбор не зависел от порядка обхода.
    */
-  private static Path findConfigurationFile(Path root, SourceFormat requestedFormat) {
-    List<Path> candidates;
-    try (var stream = Files.walk(root, MAX_SEARCH_DEPTH)) {
-      candidates = stream
-        .filter(Files::isRegularFile)
-        .filter(path -> matchesRequestedFormat(path.getFileName().toString(), requestedFormat))
-        .toList();
-    } catch (IOException e) {
-      throw new ProjectException("Не удалось прочитать каталог проекта: " + root, e);
-    }
+  private static Path selectConfigurationFile(Path root, List<Path> candidates,
+                                              SourceFormat requestedFormat) {
+    var matching = candidates.stream()
+      .filter(path -> matchesRequestedFormat(path.getFileName().toString(), requestedFormat))
+      .toList();
 
-    if (candidates.isEmpty()) {
+    if (matching.isEmpty()) {
       var expected = switch (requestedFormat) {
         case DESIGNER -> "Configuration.xml";
         case EDT -> "Configuration.mdo";
@@ -119,11 +130,11 @@ public final class ProjectLoader {
           + " и подкаталогах глубиной до " + MAX_SEARCH_DEPTH);
     }
 
-    var minDepth = candidates.stream()
+    var minDepth = matching.stream()
       .mapToInt(path -> root.relativize(path).getNameCount())
       .min()
       .orElseThrow();
-    var nearest = candidates.stream()
+    var nearest = matching.stream()
       .filter(path -> root.relativize(path).getNameCount() == minDepth)
       .sorted()
       .toList();
@@ -136,12 +147,16 @@ public final class ProjectLoader {
   }
 
   /**
-   * Каталог, из которого mdclasses строит модель, согласованный с выбранным файлом.
+   * Каталог, из которого mdclasses строит модель и строится индекс файлов.
+   *
+   * <p>Если все найденные конфигурации одного формата с выбранной, модель строится
+   * из всего переданного корня: так сохраняются расширения, лежащие вне каталога
+   * базовой конфигурации.
    *
    * <p>{@code MDClasses.createSolution} обходит переданный каталог и читает все файлы
-   * {@code Configuration.(xml|mdo)}, поэтому в смешанном дереве модель может построиться
-   * из соседней выгрузки другого формата. Чтобы этого избежать, каталог сужается
-   * до выбранного источника:
+   * {@code Configuration.(xml|mdo)}, поэтому в смешанном дереве (конфигурации обоих
+   * форматов) каталог сужается до выбранного источника, чтобы модель не построилась
+   * из соседней выгрузки другого формата:
    *
    * <ul>
    *   <li>Designer — каталог с выбранным {@code Configuration.xml};</li>
@@ -149,6 +164,12 @@ public final class ProjectLoader {
    *   (корень EDT-проекта над {@code src} может содержать и другие выгрузки).</li>
    * </ul>
    */
+  private static Path sourceRoot(Path root, List<Path> candidates, Path configurationFile,
+                                 SourceFormat format) {
+    var mixed = candidates.stream().anyMatch(path -> detectFormat(path) != format);
+    return mixed ? modelRoot(configurationFile, format) : root;
+  }
+
   private static Path modelRoot(Path configurationFile, SourceFormat format) {
     var parent = configurationFile.getParent();
     if (format == SourceFormat.EDT

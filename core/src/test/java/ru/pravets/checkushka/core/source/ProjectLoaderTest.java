@@ -105,6 +105,47 @@ class ProjectLoaderTest {
   }
 
   @Test
+  void designerExtensionOutsideBaseDirectoryIsIncluded() throws IOException, URISyntaxException {
+    var root = tempDir.resolve("with-extension");
+    copyDir(dump("designer-yo"), root.resolve("base"));
+    var extension = root.resolve(Path.of("extensions", "Доп"));
+    Files.createDirectories(extension.resolve("Catalogs"));
+    Files.writeString(extension.resolve("Configuration.xml"), """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">
+        <Configuration uuid="00000000-0000-0000-0000-000000000301">
+          <Properties>
+            <Name>Доп</Name>
+            <ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>
+            <ObjectBelonging>Adopted</ObjectBelonging>
+            <NamePrefix>Доп_</NamePrefix>
+          </Properties>
+          <ChildObjects>
+            <Catalog>Внешний</Catalog>
+          </ChildObjects>
+        </Configuration>
+      </MetaDataObject>
+      """);
+    Files.writeString(extension.resolve(Path.of("Catalogs", "Внешний.xml")), """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">
+        <Catalog uuid="00000000-0000-0000-0000-000000000302">
+          <Properties>
+            <Name>Внешний</Name>
+          </Properties>
+        </Catalog>
+      </MetaDataObject>
+      """);
+
+    var project = new ProjectLoader().load(root);
+
+    assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
+    assertThat(project.solution().getExtensions()).isNotEmpty();
+    assertThat(project.configuration().getCatalogs())
+      .anySatisfy(catalog -> assertThat(catalog.getName()).isEqualTo("Внешний"));
+  }
+
+  @Test
   void loadsDesignerDump() throws URISyntaxException {
     var project = new ProjectLoader().load(dump("designer-yo"));
 
