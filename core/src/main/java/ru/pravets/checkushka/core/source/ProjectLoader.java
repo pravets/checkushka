@@ -21,6 +21,7 @@
 package ru.pravets.checkushka.core.source;
 
 import com.github._1c_syntax.bsl.mdclasses.MDClasses;
+import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -71,9 +72,16 @@ public final class ProjectLoader {
     var configurationFile = findConfigurationFile(path, requestedFormat);
 
     var format = detectFormat(configurationFile);
-    var solution = MDClasses.createSolution(path);
+    var solution = MDClasses.createSolution(modelRoot(configurationFile, format));
     if (solution.getMergedConfiguration().isEmpty()) {
       throw new ProjectException("Не удалось разобрать конфигурацию: " + configurationFile);
+    }
+    var modelSource = solution.getBaseConfiguration().getConfigurationSource();
+    if (modelSource != ConfigurationSource.EMPTY
+      && (modelSource == ConfigurationSource.EDT) != (format == SourceFormat.EDT)) {
+      throw new ProjectException(
+        "Модель разобрана не из выбранного файла конфигурации: файл " + configurationFile
+          + " (" + format + "), а модель построена из источника " + modelSource);
     }
 
     return new Project(path, configurationFile, format, solution,
@@ -124,6 +132,32 @@ public final class ProjectLoader {
           + nearest);
     }
     return nearest.get(0);
+  }
+
+  /**
+   * Каталог, из которого mdclasses строит модель, согласованный с выбранным файлом.
+   *
+   * <p>{@code MDClasses.createSolution} обходит переданный каталог и читает все файлы
+   * {@code Configuration.(xml|mdo)}, поэтому в смешанном дереве модель может построиться
+   * из соседней выгрузки другого формата. Чтобы этого избежать, каталог сужается
+   * до выбранного источника:
+   *
+   * <ul>
+   *   <li>Designer — каталог с выбранным {@code Configuration.xml};</li>
+   *   <li>EDT — каталог {@code src} выбранного {@code src/Configuration/Configuration.mdo}
+   *   (корень EDT-проекта над {@code src} может содержать и другие выгрузки).</li>
+   * </ul>
+   */
+  private static Path modelRoot(Path configurationFile, SourceFormat format) {
+    var parent = configurationFile.getParent();
+    if (format == SourceFormat.EDT
+      && parent != null
+      && "Configuration".equals(parent.getFileName().toString())
+      && parent.getParent() != null
+      && "src".equals(parent.getParent().getFileName().toString())) {
+      return parent.getParent();
+    }
+    return parent != null ? parent : configurationFile;
   }
 
   private static boolean matchesRequestedFormat(String fileName, SourceFormat requestedFormat) {

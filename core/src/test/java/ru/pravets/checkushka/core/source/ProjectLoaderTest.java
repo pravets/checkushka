@@ -23,6 +23,7 @@ package ru.pravets.checkushka.core.source;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
@@ -45,6 +46,7 @@ class ProjectLoaderTest {
     assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.mdo");
     assertThat(project.format()).isEqualTo(SourceFormat.EDT);
     assertThat(project.order().format()).isEqualTo(SourceFormat.EDT);
+    assertThat(project.configuration().getConfigurationSource()).isEqualTo(ConfigurationSource.EDT);
   }
 
   @Test
@@ -56,6 +58,7 @@ class ProjectLoaderTest {
     assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.xml");
     assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
     assertThat(project.order().format()).isEqualTo(SourceFormat.DESIGNER);
+    assertThat(project.configuration().getConfigurationSource()).isEqualTo(ConfigurationSource.DESIGNER);
   }
 
   @Test
