@@ -24,10 +24,10 @@ import com.github._1c_syntax.bsl.mdclasses.MDClasses;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * Загрузка проекта: поиск файла конфигурации, разбор модели через mdclasses,
@@ -52,9 +52,12 @@ public final class ProjectLoader {
    * Загружает проект.
    *
    * @param root            каталог проекта или каталог, содержащий проект
-   * @param requestedFormat формат выгрузки; {@link SourceFormat#AUTO} — определить по файлам
+   * @param requestedFormat формат выгрузки; {@link SourceFormat#AUTO} — определить по файлам.
+   *                        Явный формат фильтрует кандидатов: выбирается только файл
+   *                        соответствующего формата
    * @return разобранный проект
-   * @throws ProjectException если конфигурация не найдена или не разобрана
+   * @throws ProjectException если конфигурация не найдена, не разобрана
+   *                          или найдено несколько кандидатов одинаковой глубины
    */
   public Project load(Path root, SourceFormat requestedFormat) {
     Objects.requireNonNull(root, "root");
@@ -65,11 +68,9 @@ public final class ProjectLoader {
       throw new ProjectException("Каталог не найден: " + path);
     }
 
-    var configurationFile = findConfigurationFile(path).orElseThrow(() -> new ProjectException(
-      "Не найдена конфигурация 1С (Configuration.xml или Configuration.mdo) в " + path
-        + " и подкаталогах глубиной до " + MAX_SEARCH_DEPTH));
+    var configurationFile = findConfigurationFile(path, requestedFormat);
 
-    var format = requestedFormat == SourceFormat.AUTO ? detectFormat(configurationFile) : requestedFormat;
+    var format = detectFormat(configurationFile);
     var solution = MDClasses.createSolution(path);
     if (solution.getMergedConfiguration().isEmpty()) {
       throw new ProjectException("Не удалось разобрать конфигурацию: " + configurationFile);
@@ -79,20 +80,59 @@ public final class ProjectLoader {
       ProjectLayout.scan(path), SourceOrderReader.read(configurationFile, format));
   }
 
-  private Optional<Path> findConfigurationFile(Path root) {
+  /**
+   * Ищет файл конфигурации, согласованный с запрошенным форматом.
+   *
+   * <p>Явный формат фильтрует кандидатов по имени файла: {@code DESIGNER} —
+   * только {@code Configuration.xml}, {@code EDT} — только {@code Configuration.mdo}.
+   * Из оставшихся выбирается ближайший к корню; несколько кандидатов одинаковой
+   * глубины — ошибка неоднозначности, чтобы выбор не зависел от порядка обхода.
+   */
+  private static Path findConfigurationFile(Path root, SourceFormat requestedFormat) {
+    List<Path> candidates;
     try (var stream = Files.walk(root, MAX_SEARCH_DEPTH)) {
-      return stream
+      candidates = stream
         .filter(Files::isRegularFile)
-        .filter(path -> isConfigurationFile(path.getFileName().toString()))
-        .min(Comparator.comparingInt(path -> root.relativize(path).getNameCount()));
+        .filter(path -> matchesRequestedFormat(path.getFileName().toString(), requestedFormat))
+        .toList();
     } catch (IOException e) {
       throw new ProjectException("Не удалось прочитать каталог проекта: " + root, e);
     }
+
+    if (candidates.isEmpty()) {
+      var expected = switch (requestedFormat) {
+        case DESIGNER -> "Configuration.xml";
+        case EDT -> "Configuration.mdo";
+        case AUTO -> "Configuration.xml или Configuration.mdo";
+      };
+      throw new ProjectException(
+        "Не найдена конфигурация 1С (" + expected + ") в " + root
+          + " и подкаталогах глубиной до " + MAX_SEARCH_DEPTH);
+    }
+
+    var minDepth = candidates.stream()
+      .mapToInt(path -> root.relativize(path).getNameCount())
+      .min()
+      .orElseThrow();
+    var nearest = candidates.stream()
+      .filter(path -> root.relativize(path).getNameCount() == minDepth)
+      .sorted()
+      .toList();
+    if (nearest.size() > 1) {
+      throw new ProjectException(
+        "Найдено несколько файлов конфигурации на одинаковой глубине, укажите каталог точнее: "
+          + nearest);
+    }
+    return nearest.get(0);
   }
 
-  private static boolean isConfigurationFile(String fileName) {
+  private static boolean matchesRequestedFormat(String fileName, SourceFormat requestedFormat) {
     var normalized = fileName.toLowerCase(Locale.ROOT);
-    return "configuration.xml".equals(normalized) || "configuration.mdo".equals(normalized);
+    return switch (requestedFormat) {
+      case DESIGNER -> "configuration.xml".equals(normalized);
+      case EDT -> "configuration.mdo".equals(normalized);
+      case AUTO -> "configuration.xml".equals(normalized) || "configuration.mdo".equals(normalized);
+    };
   }
 
   private static SourceFormat detectFormat(Path configurationFile) {

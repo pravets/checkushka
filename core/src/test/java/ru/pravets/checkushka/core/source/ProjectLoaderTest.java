@@ -1,0 +1,160 @@
+/*
+ * This file is a part of Checkushka.
+ *
+ * Copyright (c) 2026 Checkushka authors and contributors
+ *
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * Checkushka is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3.0 of the License, or (at your option) any later version.
+ *
+ * Checkushka is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with Checkushka. If not, see <https://www.gnu.org/licenses/>.
+ */
+package ru.pravets.checkushka.core.source;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Objects;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ProjectLoaderTest {
+
+  @TempDir
+  private Path tempDir;
+
+  @Test
+  void mixedTreeExplicitEdtSelectsMdo() throws IOException, URISyntaxException {
+    var root = mixedTree();
+
+    var project = new ProjectLoader().load(root, SourceFormat.EDT);
+
+    assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.mdo");
+    assertThat(project.format()).isEqualTo(SourceFormat.EDT);
+    assertThat(project.order().format()).isEqualTo(SourceFormat.EDT);
+  }
+
+  @Test
+  void mixedTreeExplicitDesignerSelectsXml() throws IOException, URISyntaxException {
+    var root = mixedTree();
+
+    var project = new ProjectLoader().load(root, SourceFormat.DESIGNER);
+
+    assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.xml");
+    assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
+    assertThat(project.order().format()).isEqualTo(SourceFormat.DESIGNER);
+  }
+
+  @Test
+  void mixedTreeAutoPicksNearestCandidateAndDetectsFormat() throws IOException, URISyntaxException {
+    var root = mixedTree();
+
+    var project = new ProjectLoader().load(root, SourceFormat.AUTO);
+
+    assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.xml");
+    assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
+  }
+
+  @Test
+  void explicitFormatWithoutMatchingFileThrows() throws URISyntaxException {
+    var root = dump("designer-yo");
+
+    assertThatThrownBy(() -> new ProjectLoader().load(root, SourceFormat.EDT))
+      .isInstanceOf(ProjectException.class)
+      .hasMessageContaining("Configuration.mdo");
+  }
+
+  @Test
+  void candidatesAtSameDepthThrowAmbiguity() throws IOException {
+    writeConfiguration(tempDir.resolve("a"));
+    writeConfiguration(tempDir.resolve("b"));
+
+    assertThatThrownBy(() -> new ProjectLoader().load(tempDir, SourceFormat.AUTO))
+      .isInstanceOf(ProjectException.class)
+      .hasMessageContaining("несколько файлов конфигурации");
+  }
+
+  @Test
+  void explicitFormatCandidatesAtSameDepthThrowAmbiguity() throws IOException {
+    writeMdo(tempDir.resolve("a"));
+    writeMdo(tempDir.resolve("b"));
+
+    assertThatThrownBy(() -> new ProjectLoader().load(tempDir, SourceFormat.EDT))
+      .isInstanceOf(ProjectException.class)
+      .hasMessageContaining("несколько файлов конфигурации");
+  }
+
+  @Test
+  void loadsDesignerDump() throws URISyntaxException {
+    var project = new ProjectLoader().load(dump("designer-yo"));
+
+    assertThat(project.format()).isEqualTo(SourceFormat.DESIGNER);
+    assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.xml");
+    assertThat(project.order().entries()).isNotEmpty();
+  }
+
+  @Test
+  void loadsEdtDump() throws URISyntaxException {
+    var project = new ProjectLoader().load(dump("edt-yo"));
+
+    assertThat(project.format()).isEqualTo(SourceFormat.EDT);
+    assertThat(project.configurationFile().getFileName().toString()).isEqualTo("Configuration.mdo");
+    assertThat(project.order().entries()).isNotEmpty();
+  }
+
+  /**
+   * Смешанное дерево: выгрузка конфигуратора в корне и файл EDT-конфигурации
+   * глубже, в {@code src/Configuration}.
+   */
+  private Path mixedTree() throws IOException, URISyntaxException {
+    var root = tempDir.resolve("mixed");
+    copyDir(dump("designer-yo"), root);
+    var edtConfiguration = dump("edt-yo").resolve(Path.of("src", "Configuration", "Configuration.mdo"));
+    var target = root.resolve(Path.of("src", "Configuration"));
+    Files.createDirectories(target);
+    Files.copy(edtConfiguration, target.resolve("Configuration.mdo"));
+    return root;
+  }
+
+  private static void writeConfiguration(Path dir) throws IOException {
+    Files.createDirectories(dir);
+    Files.writeString(dir.resolve("Configuration.xml"), "<MetaDataObject/>");
+  }
+
+  private static void writeMdo(Path dir) throws IOException {
+    Files.createDirectories(dir);
+    Files.writeString(dir.resolve("Configuration.mdo"), "<mdclass:Configuration/>");
+  }
+
+  private static void copyDir(Path source, Path target) throws IOException {
+    try (var stream = Files.walk(source)) {
+      for (var path : stream.toList()) {
+        var destination = target.resolve(source.relativize(path));
+        if (Files.isDirectory(path)) {
+          Files.createDirectories(destination);
+        } else {
+          Files.createDirectories(destination.getParent());
+          Files.copy(path, destination);
+        }
+      }
+    }
+  }
+
+  private static Path dump(String name) throws URISyntaxException {
+    return Path.of(Objects.requireNonNull(
+      ProjectLoaderTest.class.getResource("/dumps/" + name)).toURI());
+  }
+}
