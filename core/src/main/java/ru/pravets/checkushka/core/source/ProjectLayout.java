@@ -110,7 +110,7 @@ public final class ProjectLayout {
     Map.entry("webservices", "WebService"),
     Map.entry("wsreferences", "WSReference"),
     Map.entry("integrationservices", "IntegrationService"),
-    Map.entry("xdtpackages", "XDTOPackage"),
+    Map.entry("xdtopackages", "XDTOPackage"),
     Map.entry("languages", "Language"),
     Map.entry("styleitems", "StyleItem"),
     Map.entry("styles", "Style"),

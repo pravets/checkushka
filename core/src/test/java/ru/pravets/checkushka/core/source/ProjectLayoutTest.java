@@ -260,6 +260,15 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void recognizesXdtoPackageGroup() throws IOException {
+    var file = touch(root.resolve("XDTOPackages/Пакет/Пакет.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("XDTOPackage.Пакет")).contains(file);
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
