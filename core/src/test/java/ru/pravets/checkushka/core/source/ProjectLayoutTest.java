@@ -111,6 +111,60 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void distinguishesSameNamedObjectsOfDifferentTypes() throws IOException {
+    var catalog = touch(root.resolve("Catalogs/Товары/Товары.xml"));
+    var document = touch(root.resolve("Documents/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Catalog.Товары")).contains(catalog);
+    assertThat(layout.fileOf("Document.Товары")).contains(document);
+  }
+
+  @Test
+  void distinguishesSameNamedEdtObjectsOfDifferentTypes() throws IOException {
+    var catalog = touch(root.resolve("src/Catalogs/Товары/Товары.mdo"));
+    var document = touch(root.resolve("src/Documents/Товары/Товары.mdo"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Catalog.Товары")).contains(catalog);
+    assertThat(layout.fileOf("Document.Товары")).contains(document);
+  }
+
+  @Test
+  void distinguishesSameNamedFormsOfDifferentOwners() throws IOException {
+    var catalogForm = touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+    var documentForm = touch(root.resolve("Documents/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.formFile("Catalog.Товары", "ФормаЭлемента")).contains(catalogForm);
+    assertThat(layout.formFile("Document.Товары", "ФормаЭлемента")).contains(documentForm);
+  }
+
+  @Test
+  void distinguishesSameNamedEdtFormsOfDifferentOwners() throws IOException {
+    var catalogForm = touch(root.resolve("src/Catalogs/Товары/Forms/ItemForm/Form.form"));
+    var documentForm = touch(root.resolve("src/Documents/Товары/Forms/ItemForm/Form.form"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.formFile("Catalog.Товары", "ItemForm")).contains(catalogForm);
+    assertThat(layout.formFile("Document.Товары", "ItemForm")).contains(documentForm);
+  }
+
+  @Test
+  void doesNotGuessObjectByAmbiguousSimpleName() throws IOException {
+    touch(root.resolve("Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("Documents/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Товары")).isEmpty();
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
