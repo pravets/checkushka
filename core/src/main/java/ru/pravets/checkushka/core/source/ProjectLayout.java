@@ -95,6 +95,7 @@ public final class ProjectLayout {
     Map.entry("constants", "Constant"),
     Map.entry("sequences", "Sequence"),
     Map.entry("filtercriteria", "FilterCriteria"),
+    Map.entry("httpservices", "HTTPService"),
     Map.entry("webservices", "WebService"),
     Map.entry("wsreferences", "WSReference"),
     Map.entry("integrationservices", "IntegrationService"),
@@ -108,21 +109,32 @@ public final class ProjectLayout {
   private final Map<String, AtomicInteger> objectKeyCounts;
   private final Map<String, Path> objectsByName;
   private final Map<String, AtomicInteger> objectNameCounts;
+  private final Map<String, Path> untypedObjects;
+  private final Map<String, AtomicInteger> untypedObjectCounts;
   private final Map<String, Path> formsByOwner;
   private final Map<String, AtomicInteger> formOwnerCounts;
+  private final Map<String, Path> untypedFormsByOwner;
+  private final Map<String, AtomicInteger> untypedFormOwnerCounts;
   private final Map<String, Path> formsByName;
   private final Map<String, AtomicInteger> formNameCounts;
 
   private ProjectLayout(Map<String, Path> objectFiles, Map<String, AtomicInteger> objectKeyCounts,
                         Map<String, Path> objectsByName, Map<String, AtomicInteger> objectNameCounts,
+                        Map<String, Path> untypedObjects, Map<String, AtomicInteger> untypedObjectCounts,
                         Map<String, Path> formsByOwner, Map<String, AtomicInteger> formOwnerCounts,
+                        Map<String, Path> untypedFormsByOwner,
+                        Map<String, AtomicInteger> untypedFormOwnerCounts,
                         Map<String, Path> formsByName, Map<String, AtomicInteger> formNameCounts) {
     this.objectFiles = Map.copyOf(objectFiles);
     this.objectKeyCounts = Map.copyOf(objectKeyCounts);
     this.objectsByName = Map.copyOf(objectsByName);
     this.objectNameCounts = Map.copyOf(objectNameCounts);
+    this.untypedObjects = Map.copyOf(untypedObjects);
+    this.untypedObjectCounts = Map.copyOf(untypedObjectCounts);
     this.formsByOwner = Map.copyOf(formsByOwner);
     this.formOwnerCounts = Map.copyOf(formOwnerCounts);
+    this.untypedFormsByOwner = Map.copyOf(untypedFormsByOwner);
+    this.untypedFormOwnerCounts = Map.copyOf(untypedFormOwnerCounts);
     this.formsByName = Map.copyOf(formsByName);
     this.formNameCounts = Map.copyOf(formNameCounts);
   }
@@ -155,20 +167,27 @@ public final class ProjectLayout {
     var objectKeyCounts = new HashMap<String, AtomicInteger>();
     var objectsByName = new HashMap<String, Path>();
     var objectNameCounts = new HashMap<String, AtomicInteger>();
+    var untypedObjects = new HashMap<String, Path>();
+    var untypedObjectCounts = new HashMap<String, AtomicInteger>();
     var byOwner = new HashMap<String, Path>();
     var formOwnerCounts = new HashMap<String, AtomicInteger>();
+    var untypedFormsByOwner = new HashMap<String, Path>();
+    var untypedFormOwnerCounts = new HashMap<String, AtomicInteger>();
     var byName = new HashMap<String, Path>();
     var nameCounts = new HashMap<String, AtomicInteger>();
     try (var stream = Files.walk(root, MAX_DEPTH)) {
       var projectRoot = root.toAbsolutePath().normalize();
       stream.filter(Files::isRegularFile)
         .forEach(path -> index(projectRoot, path, preferredExtensions, objects, objectKeyCounts,
-          objectsByName, objectNameCounts, byOwner, formOwnerCounts, byName, nameCounts));
+          objectsByName, objectNameCounts, untypedObjects, untypedObjectCounts,
+          byOwner, formOwnerCounts, untypedFormsByOwner, untypedFormOwnerCounts,
+          byName, nameCounts));
     } catch (IOException e) {
       throw new ProjectException("Не удалось прочитать структуру проекта: " + root, e);
     }
     return new ProjectLayout(objects, objectKeyCounts, objectsByName, objectNameCounts,
-      byOwner, formOwnerCounts, byName, nameCounts);
+      untypedObjects, untypedObjectCounts, byOwner, formOwnerCounts,
+      untypedFormsByOwner, untypedFormOwnerCounts, byName, nameCounts);
   }
 
   private static List<String> preferredExtensions(SourceFormat format) {
@@ -198,10 +217,12 @@ public final class ProjectLayout {
       if (indexed.isPresent()) {
         return indexed;
       }
-      // Группа каталога могла быть не распознана: отступаем на поиск по простому имени
+      // Группа каталога могла быть не распознана: отступаем на поиск среди объектов,
+      // зарегистрированных без типа. Общий индекс простых имён не используем: иначе
+      // отсутствующий Catalog.X получил бы файл Document.X
       var simpleName = objectName(mdoRef);
       if (!simpleName.equals(mdoRef)) {
-        return fileOf(simpleName);
+        return uniqueValue(untypedObjects, untypedObjectCounts, simpleName);
       }
       return Optional.empty();
     }
@@ -230,15 +251,17 @@ public final class ProjectLayout {
       if (indexed != null) {
         return Optional.of(indexed);
       }
+      // Владелец мог быть зарегистрирован без типа (нераспознанная группа): отступаем
+      // только на этот индекс, иначе отсутствующий Catalog.X получил бы форму Document.X
       var simpleOwner = objectName(ownerKey);
       if (!simpleOwner.equals(ownerKey)) {
-        var simpleCount = formOwnerCounts.get(simpleOwner + KEY_SEPARATOR + formName);
-        if (simpleCount != null && simpleCount.get() > 1) {
-          return Optional.empty();
-        }
-        indexed = formsByOwner.get(simpleOwner + KEY_SEPARATOR + formName);
-        if (indexed != null) {
-          return Optional.of(indexed);
+        var untypedIndexed = untypedFormsByOwner.get(simpleOwner + KEY_SEPARATOR + formName);
+        if (untypedIndexed != null) {
+          var untypedCount = untypedFormOwnerCounts.get(simpleOwner + KEY_SEPARATOR + formName);
+          if (untypedCount != null && untypedCount.get() > 1) {
+            return Optional.empty();
+          }
+          return Optional.of(untypedIndexed);
         }
       }
       return formFileNextToOwner(ownerKey, formName);
@@ -274,8 +297,12 @@ public final class ProjectLayout {
                             Map<String, AtomicInteger> objectKeyCounts,
                             Map<String, Path> objectsByName,
                             Map<String, AtomicInteger> objectNameCounts,
+                            Map<String, Path> untypedObjects,
+                            Map<String, AtomicInteger> untypedObjectCounts,
                             Map<String, Path> formsByOwner,
                             Map<String, AtomicInteger> formOwnerCounts,
+                            Map<String, Path> untypedFormsByOwner,
+                            Map<String, AtomicInteger> untypedFormOwnerCounts,
                             Map<String, Path> formsByName,
                             Map<String, AtomicInteger> formNameCounts) {
     var fileName = path.getFileName().toString();
@@ -292,18 +319,21 @@ public final class ProjectLayout {
     // EDT: <Объект>/Forms/<Форма>/Form.form
     if ("form".equalsIgnoreCase(base) && "form".equals(extension)) {
       registerForm(parent == null ? null : parent.getParent(), parentName, path,
-        preferredExtensions, formsByOwner, formOwnerCounts, formsByName, formNameCounts);
+        preferredExtensions, formsByOwner, formOwnerCounts, untypedFormsByOwner,
+        untypedFormOwnerCounts, formsByName, formNameCounts);
       return;
     }
     // Designer: <Объект>/Forms/<Форма>.xml
     if ("forms".equalsIgnoreCase(parentName) && "xml".equals(extension)) {
       registerForm(parent, base, path, preferredExtensions,
-        formsByOwner, formOwnerCounts, formsByName, formNameCounts);
+        formsByOwner, formOwnerCounts, untypedFormsByOwner, untypedFormOwnerCounts,
+        formsByName, formNameCounts);
       return;
     }
     if (base.equalsIgnoreCase(parentName)) {
       var group = parent == null ? null : parent.getParent();
       registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
+        untypedObjects, untypedObjectCounts,
         preferredExtensions, groupType(nameOf(group)), base, path);
       return;
     }
@@ -312,6 +342,7 @@ public final class ProjectLayout {
     var group = parent == null ? null : parent.getParent();
     if ("xml".equals(extension) && group != null && group.equals(root)) {
       registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
+        untypedObjects, untypedObjectCounts,
         preferredExtensions, groupType(parentName), base, path);
     }
   }
@@ -320,6 +351,8 @@ public final class ProjectLayout {
                                      Map<String, AtomicInteger> objectKeyCounts,
                                      Map<String, Path> objectsByName,
                                      Map<String, AtomicInteger> objectNameCounts,
+                                     Map<String, Path> untypedObjects,
+                                     Map<String, AtomicInteger> untypedObjectCounts,
                                      List<String> preferredExtensions,
                                      String type, String name, Path path) {
     var key = type == null ? name : type + "." + name;
@@ -327,12 +360,18 @@ public final class ProjectLayout {
       "Объект метаданных");
     putUnique(objectsByName, objectNameCounts, name, path, preferredExtensions,
       "Объект метаданных с простым именем");
+    if (type == null) {
+      putUnique(untypedObjects, untypedObjectCounts, name, path, preferredExtensions,
+        "Объект метаданных нераспознанной группы");
+    }
   }
 
   private static void registerForm(Path formsDir, String formName, Path path,
                                    List<String> preferredExtensions,
                                    Map<String, Path> formsByOwner,
                                    Map<String, AtomicInteger> formOwnerCounts,
+                                   Map<String, Path> untypedFormsByOwner,
+                                   Map<String, AtomicInteger> untypedFormOwnerCounts,
                                    Map<String, Path> formsByName,
                                    Map<String, AtomicInteger> formNameCounts) {
     var ownerDir = formsDir == null ? null : formsDir.getParent();
@@ -341,6 +380,10 @@ public final class ProjectLayout {
     var ownerKey = ownerType == null ? ownerName : ownerType + "." + ownerName;
     putUnique(formsByOwner, formOwnerCounts, ownerKey + KEY_SEPARATOR + formName, path,
       preferredExtensions, "Форма");
+    if (ownerType == null) {
+      putUnique(untypedFormsByOwner, untypedFormOwnerCounts, ownerName + KEY_SEPARATOR + formName,
+        path, preferredExtensions, "Форма нераспознанной группы");
+    }
     formsByName.putIfAbsent(formName, path);
     formNameCounts.computeIfAbsent(formName, name -> new AtomicInteger()).incrementAndGet();
   }

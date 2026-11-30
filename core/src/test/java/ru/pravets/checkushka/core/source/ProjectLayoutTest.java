@@ -165,6 +165,39 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void doesNotResolveMissingTypeThroughAnotherType() throws IOException {
+    touch(root.resolve("Documents/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Document.Товары")).isPresent();
+    assertThat(layout.fileOf("Catalog.Товары")).isEmpty();
+  }
+
+  @Test
+  void doesNotResolveMissingTypeThroughAnotherTypeForm() throws IOException {
+    touch(root.resolve("Documents/Товары/Товары.xml"));
+    touch(root.resolve("Documents/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.formFile("Document.Товары", "ФормаЭлемента")).isPresent();
+    assertThat(layout.formFile("Catalog.Товары", "ФормаЭлемента")).isEmpty();
+  }
+
+  @Test
+  void distinguishesHttpServiceFromWebService() throws IOException {
+    var http = touch(root.resolve("HTTPServices/API/API.mdo"));
+    var web = touch(root.resolve("WebServices/API/API.mdo"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("HTTPService.API")).contains(http);
+    assertThat(layout.fileOf("WebService.API")).contains(web);
+    assertThat(layout.fileOf("API")).isEmpty();
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
