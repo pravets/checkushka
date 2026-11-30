@@ -324,8 +324,9 @@ public final class ProjectLayout {
     }
     if (base.equalsIgnoreCase(parentName)) {
       var group = parent == null ? null : parent.getParent();
-      registerObject(objects, objectsByName, untypedObjects,
-        groupType(nameOf(group)), base, path);
+      // Плоская выгрузка <Группа>/<Имя>.xml: каталог группы — сам parent, тип берём из него
+      var type = group != null && group.equals(root) ? groupType(parentName) : groupType(nameOf(group));
+      registerObject(objects, objectsByName, untypedObjects, type, base, path);
       return;
     }
     // Часть объектов Designer выгружается одним файлом в каталоге группы
@@ -422,6 +423,10 @@ public final class ProjectLayout {
    * Сигнатура расположения: путь от корня без ведущего каталога {@code src}, без
    * расширения и без хвоста {@code Form.form}. Одинаковая сигнатура означает один и
    * тот же объект или форму, записанные в разных форматах.
+   *
+   * <p>Повтор имени дескриптора ({@code Catalogs/Товары/Товары.xml}) сворачивается
+   * только для вложенного пути: плоский {@code Catalogs/Catalogs.xml} сохраняет оба
+   * компонента и совпадает с EDT-представлением {@code Catalogs/Catalogs/Catalogs.mdo}.
    */
   private static String signature(Path root, Path path) {
     var relative = root.relativize(path.toAbsolutePath().normalize());
@@ -429,10 +434,11 @@ public final class ProjectLayout {
     for (var part : relative) {
       parts.add(part.toString());
     }
-    if (!parts.isEmpty() && EDT_SOURCE_DIR.equals(parts.get(0)) && parts.size() > 1) {
+    if (!parts.isEmpty() && EDT_SOURCE_DIR.equalsIgnoreCase(parts.get(0)) && parts.size() > 1) {
       parts.remove(0);
     }
-    if (!parts.isEmpty() && EDT_FORM_FILE.equals(parts.get(parts.size() - 1))) {
+    if (!parts.isEmpty()
+      && EDT_FORM_FILE.equalsIgnoreCase(parts.get(parts.size() - 1))) {
       parts.remove(parts.size() - 1);
     } else if (!parts.isEmpty()) {
       var last = parts.get(parts.size() - 1);
@@ -441,7 +447,9 @@ public final class ProjectLayout {
         parts.set(parts.size() - 1, last.substring(0, dot));
       }
     }
-    if (parts.size() > 1 && parts.get(parts.size() - 1).equals(parts.get(parts.size() - 2))) {
+    // Сворачиваем повтор только у вложенного дескриптора: <Группа>/<Имя>/<Имя>
+    if (parts.size() >= 3
+      && parts.get(parts.size() - 1).equals(parts.get(parts.size() - 2))) {
       parts.remove(parts.size() - 1);
     }
     return String.join("/", parts);

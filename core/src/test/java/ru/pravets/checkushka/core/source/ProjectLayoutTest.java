@@ -236,6 +236,30 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void resolvesMixedTreeFormWithLowercaseEdtFileName() throws IOException {
+    touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+    var edtForm = touch(root.resolve("src/Catalogs/Товары/Forms/ФормаЭлемента/form.form"));
+
+    var designer = ProjectLayout.scan(root, SourceFormat.DESIGNER);
+    var edt = ProjectLayout.scan(root, SourceFormat.EDT);
+
+    assertThat(designer.formFile("Catalog.Товары", "ФормаЭлемента")).isPresent();
+    assertThat(edt.formFile("Catalog.Товары", "ФормаЭлемента")).contains(edtForm);
+  }
+
+  @Test
+  void resolvesFlatObjectNamedLikeItsGroup() throws IOException {
+    var designer = touch(root.resolve("Catalogs/Catalogs.xml"));
+    var edt = touch(root.resolve("src/Catalogs/Catalogs/Catalogs.mdo"));
+
+    var byDesigner = ProjectLayout.scan(root, SourceFormat.DESIGNER);
+    var byEdt = ProjectLayout.scan(root, SourceFormat.EDT);
+
+    assertThat(byDesigner.fileOf("Catalog.Catalogs")).contains(designer);
+    assertThat(byEdt.fileOf("Catalog.Catalogs")).contains(edt);
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
