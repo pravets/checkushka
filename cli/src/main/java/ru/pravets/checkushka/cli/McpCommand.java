@@ -55,8 +55,22 @@ public final class McpCommand implements Callable<Integer> {
     description = "Путь MCP-эндпоинта для streamable HTTP.")
   private String path;
 
+  @CommandLine.Option(
+    names = "--server.host",
+    paramLabel = "<host>",
+    defaultValue = "127.0.0.1",
+    description = "Интерфейс прослушивания streamable HTTP (по умолчанию только loopback).")
+  private String host;
+
+  @CommandLine.Option(
+    names = "--allow-remote-access",
+    defaultValue = "false",
+    description = "Разрешить нелокальный listen. У сервера нет аутентификации:"
+      + " используйте только за аутентифицирующим reverse proxy или в доверенной сети.")
+  private boolean allowRemoteAccess;
+
   @Override
   public Integer call() throws Exception {
-    return CheckushkaMcp.run(protocol, port, path);
+    return CheckushkaMcp.run(protocol, port, path, host, allowRemoteAccess);
   }
 }
