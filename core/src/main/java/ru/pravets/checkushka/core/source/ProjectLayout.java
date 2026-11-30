@@ -134,6 +134,23 @@ public final class ProjectLayout {
    * @return индекс
    */
   public static ProjectLayout scan(Path root) {
+    return scan(root, null);
+  }
+
+  /**
+   * Строит индекс файлов проекта с учётом формата выгрузки.
+   *
+   * <p>В смешанном дереве (например, выгрузка конфигуратора в корне и EDT-проект
+   * в {@code src/}) один и тот же объект встречается в обоих форматах. Коллизией
+   * это не считается: предпочтение отдаётся файлу выбранного формата
+   * ({@code .xml} для Designer, {@code .mdo}/{@code .form} для EDT).
+   *
+   * @param root   корень проекта
+   * @param format формат выгрузки; {@code null} или {@code AUTO} — без предпочтений
+   * @return индекс
+   */
+  public static ProjectLayout scan(Path root, SourceFormat format) {
+    var preferredExtensions = preferredExtensions(format);
     var objects = new HashMap<String, Path>();
     var objectKeyCounts = new HashMap<String, AtomicInteger>();
     var objectsByName = new HashMap<String, Path>();
@@ -145,13 +162,24 @@ public final class ProjectLayout {
     try (var stream = Files.walk(root, MAX_DEPTH)) {
       var projectRoot = root.toAbsolutePath().normalize();
       stream.filter(Files::isRegularFile)
-        .forEach(path -> index(projectRoot, path, objects, objectKeyCounts, objectsByName,
-          objectNameCounts, byOwner, formOwnerCounts, byName, nameCounts));
+        .forEach(path -> index(projectRoot, path, preferredExtensions, objects, objectKeyCounts,
+          objectsByName, objectNameCounts, byOwner, formOwnerCounts, byName, nameCounts));
     } catch (IOException e) {
       throw new ProjectException("Не удалось прочитать структуру проекта: " + root, e);
     }
     return new ProjectLayout(objects, objectKeyCounts, objectsByName, objectNameCounts,
       byOwner, formOwnerCounts, byName, nameCounts);
+  }
+
+  private static List<String> preferredExtensions(SourceFormat format) {
+    if (format == null) {
+      return List.of();
+    }
+    return switch (format) {
+      case DESIGNER -> List.of(".xml");
+      case EDT -> List.of(".mdo", ".form");
+      case AUTO -> List.of();
+    };
   }
 
   /**
@@ -241,7 +269,8 @@ public final class ProjectLayout {
     return Files.isRegularFile(edtCandidate) ? Optional.of(edtCandidate) : Optional.empty();
   }
 
-  private static void index(Path root, Path path, Map<String, Path> objects,
+  private static void index(Path root, Path path, List<String> preferredExtensions,
+                            Map<String, Path> objects,
                             Map<String, AtomicInteger> objectKeyCounts,
                             Map<String, Path> objectsByName,
                             Map<String, AtomicInteger> objectNameCounts,
@@ -263,18 +292,19 @@ public final class ProjectLayout {
     // EDT: <Объект>/Forms/<Форма>/Form.form
     if ("form".equalsIgnoreCase(base) && "form".equals(extension)) {
       registerForm(parent == null ? null : parent.getParent(), parentName, path,
-        formsByOwner, formOwnerCounts, formsByName, formNameCounts);
+        preferredExtensions, formsByOwner, formOwnerCounts, formsByName, formNameCounts);
       return;
     }
     // Designer: <Объект>/Forms/<Форма>.xml
     if ("forms".equalsIgnoreCase(parentName) && "xml".equals(extension)) {
-      registerForm(parent, base, path, formsByOwner, formOwnerCounts, formsByName, formNameCounts);
+      registerForm(parent, base, path, preferredExtensions,
+        formsByOwner, formOwnerCounts, formsByName, formNameCounts);
       return;
     }
     if (base.equalsIgnoreCase(parentName)) {
       var group = parent == null ? null : parent.getParent();
       registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
-        groupType(nameOf(group)), base, path);
+        preferredExtensions, groupType(nameOf(group)), base, path);
       return;
     }
     // Часть объектов Designer выгружается одним файлом в каталоге группы
@@ -282,7 +312,7 @@ public final class ProjectLayout {
     var group = parent == null ? null : parent.getParent();
     if ("xml".equals(extension) && group != null && group.equals(root)) {
       registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
-        groupType(parentName), base, path);
+        preferredExtensions, groupType(parentName), base, path);
     }
   }
 
@@ -290,15 +320,17 @@ public final class ProjectLayout {
                                      Map<String, AtomicInteger> objectKeyCounts,
                                      Map<String, Path> objectsByName,
                                      Map<String, AtomicInteger> objectNameCounts,
+                                     List<String> preferredExtensions,
                                      String type, String name, Path path) {
     var key = type == null ? name : type + "." + name;
-    putUnique(objects, objectKeyCounts, key, path,
+    putUnique(objects, objectKeyCounts, key, path, preferredExtensions,
       "Объект метаданных");
-    putUnique(objectsByName, objectNameCounts, name, path,
+    putUnique(objectsByName, objectNameCounts, name, path, preferredExtensions,
       "Объект метаданных с простым именем");
   }
 
   private static void registerForm(Path formsDir, String formName, Path path,
+                                   List<String> preferredExtensions,
                                    Map<String, Path> formsByOwner,
                                    Map<String, AtomicInteger> formOwnerCounts,
                                    Map<String, Path> formsByName,
@@ -308,7 +340,7 @@ public final class ProjectLayout {
     var ownerType = groupType(nameOf(ownerDir == null ? null : ownerDir.getParent()));
     var ownerKey = ownerType == null ? ownerName : ownerType + "." + ownerName;
     putUnique(formsByOwner, formOwnerCounts, ownerKey + KEY_SEPARATOR + formName, path,
-      "Форма");
+      preferredExtensions, "Форма");
     formsByName.putIfAbsent(formName, path);
     formNameCounts.computeIfAbsent(formName, name -> new AtomicInteger()).incrementAndGet();
   }
@@ -317,16 +349,38 @@ public final class ProjectLayout {
    * Регистрирует файл по ключу. Повторная регистрация ключа с другим файлом не
    * перезаписывает первый, а увеличивает счётчик: поиск по такому ключу вернёт
    * пустой результат вместо случайного файла.
+   *
+   * <p>Исключение — смешанное дерево форматов: если ровно один из двух файлов
+   * соответствует предпочтительным расширениям выбранного формата выгрузки,
+   * побеждает он, а коллизия не фиксируется.
    */
   private static void putUnique(Map<String, Path> files, Map<String, AtomicInteger> counts,
-                                String key, Path path, String what) {
+                                String key, Path path, List<String> preferredExtensions,
+                                String what) {
     var existing = files.putIfAbsent(key, path);
-    if (existing != null && !existing.equals(path)) {
-      counts.computeIfAbsent(key, k -> new AtomicInteger(1)).incrementAndGet();
-      LOGGER.warn("{} с ключом '{}' найден в нескольких файлах: {}, {}. "
-          + "Поиск по этому ключу будет возвращать пустой результат.",
-        what, key, existing, path);
+    if (existing == null || existing.equals(path)) {
+      return;
     }
+    if (!preferredExtensions.isEmpty()) {
+      var existingPreferred = isPreferred(existing, preferredExtensions);
+      var newPreferred = isPreferred(path, preferredExtensions);
+      if (newPreferred && !existingPreferred) {
+        files.put(key, path);
+        return;
+      }
+      if (existingPreferred && !newPreferred) {
+        return;
+      }
+    }
+    counts.computeIfAbsent(key, k -> new AtomicInteger(1)).incrementAndGet();
+    LOGGER.warn("{} с ключом '{}' найден в нескольких файлах: {}, {}. "
+        + "Поиск по этому ключу будет возвращать пустой результат.",
+      what, key, existing, path);
+  }
+
+  private static boolean isPreferred(Path path, List<String> preferredExtensions) {
+    var fileName = path.getFileName().toString().toLowerCase(Locale.ROOT);
+    return preferredExtensions.stream().anyMatch(fileName::endsWith);
   }
 
   private static Optional<Path> uniqueValue(Map<String, Path> files,

@@ -87,7 +87,7 @@ public final class ProjectLoader {
     }
 
     return new Project(path, configurationFile, format, solution,
-      ProjectLayout.scan(sourceRoot), SourceOrderReader.read(configurationFile, format));
+      ProjectLayout.scan(sourceRoot, format), SourceOrderReader.read(configurationFile, format));
   }
 
   /**
