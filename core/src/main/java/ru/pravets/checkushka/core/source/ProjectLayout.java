@@ -23,12 +23,14 @@ package ru.pravets.checkushka.core.source;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,10 +48,17 @@ import org.slf4j.LoggerFactory;
  * <p>Простые имена объектов не уникальны между типами метаданных: в проекте штатно
  * сосуществуют {@code Catalog.Товары} и {@code Document.Товары}. Поэтому объекты и
  * владельцы форм индексируются по полной ссылке «тип + имя», восстановленной из имени
- * каталога-группы ({@code Catalogs} → {@code Catalog} и т.д.). Поиск по простому имени
- * (без типа) отдаёт файл только при уникальном совпадении. Коллизия одного ключа
- * с разными файлами не разрешается молчаливым выбором: фиксируется в логе, а поиск
- * возвращает пустой результат.
+ * каталога-группы ({@code Catalogs} → {@code Catalog} и т.д.).
+ *
+ * <p>Один и тот же объект может встречаться в двух форматах (смешанное дерево: выгрузка
+ * конфигуратора в корне и EDT-проект в {@code src/}). Такие файлы имеют одинаковую
+ * «сигнатуру» — путь от корня без каталога {@code src}, без расширения и без хвоста
+ * {@code Form.form} — и считаются одним объектом: побеждает представление выбранного
+ * формата выгрузки.
+ *
+ * <p>Файлы с разными сигнатурами под одним ключом — настоящая коллизия. Она не
+ * разрешается молчаливым выбором: пишется предупреждение, а поиск по ключу возвращает
+ * пустой результат. Результат не зависит от порядка обхода дерева.
  */
 public final class ProjectLayout {
 
@@ -58,6 +67,8 @@ public final class ProjectLayout {
   private static final int MAX_DEPTH = 12;
   private static final List<String> METADATA_EXTENSIONS = List.of(".xml", ".mdo");
   private static final char KEY_SEPARATOR = '\u0001';
+  private static final String EDT_SOURCE_DIR = "src";
+  private static final String EDT_FORM_FILE = "Form.form";
 
   /** Соответствие каталога-группы Designer/EDT типу верхнеуровневого mdoRef. */
   private static final Map<String, String> GROUP_TYPES = Map.ofEntries(
@@ -106,41 +117,34 @@ public final class ProjectLayout {
     Map.entry("sessionparameters", "SessionParameter"));
 
   private final Map<String, Path> objectFiles;
-  private final Map<String, AtomicInteger> objectKeyCounts;
+  private final Set<String> knownObjectKeys;
   private final Map<String, Path> objectsByName;
-  private final Map<String, AtomicInteger> objectNameCounts;
+  private final Set<String> knownObjectNames;
   private final Map<String, Path> untypedObjects;
-  private final Map<String, AtomicInteger> untypedObjectCounts;
   private final Map<String, Path> formsByOwner;
-  private final Map<String, AtomicInteger> formOwnerCounts;
+  private final Set<String> knownFormOwnerKeys;
   private final Map<String, Path> untypedFormsByOwner;
-  private final Map<String, AtomicInteger> untypedFormOwnerCounts;
   private final Map<String, Path> formsByName;
-  private final Map<String, AtomicInteger> formNameCounts;
 
-  private ProjectLayout(Map<String, Path> objectFiles, Map<String, AtomicInteger> objectKeyCounts,
-                        Map<String, Path> objectsByName, Map<String, AtomicInteger> objectNameCounts,
-                        Map<String, Path> untypedObjects, Map<String, AtomicInteger> untypedObjectCounts,
-                        Map<String, Path> formsByOwner, Map<String, AtomicInteger> formOwnerCounts,
+  private ProjectLayout(Map<String, Path> objectFiles, Set<String> knownObjectKeys,
+                        Map<String, Path> objectsByName, Set<String> knownObjectNames,
+                        Map<String, Path> untypedObjects,
+                        Map<String, Path> formsByOwner, Set<String> knownFormOwnerKeys,
                         Map<String, Path> untypedFormsByOwner,
-                        Map<String, AtomicInteger> untypedFormOwnerCounts,
-                        Map<String, Path> formsByName, Map<String, AtomicInteger> formNameCounts) {
+                        Map<String, Path> formsByName) {
     this.objectFiles = Map.copyOf(objectFiles);
-    this.objectKeyCounts = Map.copyOf(objectKeyCounts);
+    this.knownObjectKeys = Set.copyOf(knownObjectKeys);
     this.objectsByName = Map.copyOf(objectsByName);
-    this.objectNameCounts = Map.copyOf(objectNameCounts);
+    this.knownObjectNames = Set.copyOf(knownObjectNames);
     this.untypedObjects = Map.copyOf(untypedObjects);
-    this.untypedObjectCounts = Map.copyOf(untypedObjectCounts);
     this.formsByOwner = Map.copyOf(formsByOwner);
-    this.formOwnerCounts = Map.copyOf(formOwnerCounts);
+    this.knownFormOwnerKeys = Set.copyOf(knownFormOwnerKeys);
     this.untypedFormsByOwner = Map.copyOf(untypedFormsByOwner);
-    this.untypedFormOwnerCounts = Map.copyOf(untypedFormOwnerCounts);
     this.formsByName = Map.copyOf(formsByName);
-    this.formNameCounts = Map.copyOf(formNameCounts);
   }
 
   /**
-   * Строит индекс файлов проекта.
+   * Строит индекс файлов проекта без предпочтения формата.
    *
    * @param root корень проекта
    * @return индекс
@@ -152,10 +156,8 @@ public final class ProjectLayout {
   /**
    * Строит индекс файлов проекта с учётом формата выгрузки.
    *
-   * <p>В смешанном дереве (например, выгрузка конфигуратора в корне и EDT-проект
-   * в {@code src/}) один и тот же объект встречается в обоих форматах. Коллизией
-   * это не считается: предпочтение отдаётся файлу выбранного формата
-   * ({@code .xml} для Designer, {@code .mdo}/{@code .form} для EDT).
+   * <p>В смешанном дереве один объект встречается в обоих форматах; представление
+   * выбранного формата имеет приоритет, и такое совпадение коллизией не считается.
    *
    * @param root   корень проекта
    * @param format формат выгрузки; {@code null} или {@code AUTO} — без предпочтений
@@ -163,31 +165,35 @@ public final class ProjectLayout {
    */
   public static ProjectLayout scan(Path root, SourceFormat format) {
     var preferredExtensions = preferredExtensions(format);
-    var objects = new HashMap<String, Path>();
-    var objectKeyCounts = new HashMap<String, AtomicInteger>();
-    var objectsByName = new HashMap<String, Path>();
-    var objectNameCounts = new HashMap<String, AtomicInteger>();
-    var untypedObjects = new HashMap<String, Path>();
-    var untypedObjectCounts = new HashMap<String, AtomicInteger>();
-    var byOwner = new HashMap<String, Path>();
-    var formOwnerCounts = new HashMap<String, AtomicInteger>();
-    var untypedFormsByOwner = new HashMap<String, Path>();
-    var untypedFormOwnerCounts = new HashMap<String, AtomicInteger>();
-    var byName = new HashMap<String, Path>();
-    var nameCounts = new HashMap<String, AtomicInteger>();
-    try (var stream = Files.walk(root, MAX_DEPTH)) {
-      var projectRoot = root.toAbsolutePath().normalize();
+    var projectRoot = root.toAbsolutePath().normalize();
+
+    var objectBuckets = new HashMap<String, List<Path>>();
+    var nameBuckets = new HashMap<String, List<Path>>();
+    var untypedBuckets = new HashMap<String, List<Path>>();
+    var formOwnerBuckets = new HashMap<String, List<Path>>();
+    var untypedFormOwnerBuckets = new HashMap<String, List<Path>>();
+    var formNameBuckets = new HashMap<String, List<Path>>();
+
+    try (var stream = Files.walk(projectRoot, MAX_DEPTH)) {
       stream.filter(Files::isRegularFile)
-        .forEach(path -> index(projectRoot, path, preferredExtensions, objects, objectKeyCounts,
-          objectsByName, objectNameCounts, untypedObjects, untypedObjectCounts,
-          byOwner, formOwnerCounts, untypedFormsByOwner, untypedFormOwnerCounts,
-          byName, nameCounts));
+        .forEach(path -> index(projectRoot, path, objectBuckets, nameBuckets, untypedBuckets,
+          formOwnerBuckets, untypedFormOwnerBuckets, formNameBuckets));
     } catch (IOException e) {
       throw new ProjectException("Не удалось прочитать структуру проекта: " + root, e);
     }
-    return new ProjectLayout(objects, objectKeyCounts, objectsByName, objectNameCounts,
-      untypedObjects, untypedObjectCounts, byOwner, formOwnerCounts,
-      untypedFormsByOwner, untypedFormOwnerCounts, byName, nameCounts);
+
+    return new ProjectLayout(
+      resolve(projectRoot, objectBuckets, preferredExtensions, "Объект метаданных"),
+      Set.copyOf(objectBuckets.keySet()),
+      resolve(projectRoot, nameBuckets, preferredExtensions, "Объект метаданных с простым именем"),
+      Set.copyOf(nameBuckets.keySet()),
+      resolve(projectRoot, untypedBuckets, preferredExtensions,
+        "Объект метаданных нераспознанной группы"),
+      resolve(projectRoot, formOwnerBuckets, preferredExtensions, "Форма"),
+      Set.copyOf(formOwnerBuckets.keySet()),
+      resolve(projectRoot, untypedFormOwnerBuckets, preferredExtensions,
+        "Форма нераспознанной группы"),
+      resolve(projectRoot, formNameBuckets, preferredExtensions, "Форма с простым именем"));
   }
 
   private static List<String> preferredExtensions(SourceFormat format) {
@@ -213,20 +219,26 @@ public final class ProjectLayout {
       return Optional.empty();
     }
     if (mdoRef.indexOf('.') >= 0) {
-      var indexed = uniqueValue(objectFiles, objectKeyCounts, mdoRef);
-      if (indexed.isPresent()) {
-        return indexed;
+      var resolved = objectFiles.get(mdoRef);
+      if (resolved != null) {
+        return Optional.of(resolved);
       }
-      // Группа каталога могла быть не распознана: отступаем на поиск среди объектов,
-      // зарегистрированных без типа. Общий индекс простых имён не используем: иначе
-      // отсутствующий Catalog.X получил бы файл Document.X
+      if (knownObjectKeys.contains(mdoRef)) {
+        // Ключ зарегистрирован, но неоднозначен: откат на другой индекс вернул бы
+        // файл объекта не того типа
+        return Optional.empty();
+      }
+      // Полный ключ не зарегистрирован вовсе: группа каталога могла быть не распознана
       var simpleName = objectName(mdoRef);
       if (!simpleName.equals(mdoRef)) {
-        return uniqueValue(untypedObjects, untypedObjectCounts, simpleName);
+        return Optional.ofNullable(untypedObjects.get(simpleName));
       }
       return Optional.empty();
     }
-    return uniqueValue(objectsByName, objectNameCounts, mdoRef);
+    if (knownObjectNames.contains(mdoRef) && !objectsByName.containsKey(mdoRef)) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(objectsByName.get(mdoRef));
   }
 
   /**
@@ -242,26 +254,20 @@ public final class ProjectLayout {
     }
     if (ownerMdoRef != null && !ownerMdoRef.isBlank()) {
       var ownerKey = ownerMdoRef.trim();
-      var ownerCount = formOwnerCounts.get(ownerKey + KEY_SEPARATOR + formName);
-      if (ownerCount != null && ownerCount.get() > 1) {
-        // Неоднозначная коллизия владельца: безопасный пустой результат вместо чужой формы
+      var key = ownerKey + KEY_SEPARATOR + formName;
+      var resolved = formsByOwner.get(key);
+      if (resolved != null) {
+        return Optional.of(resolved);
+      }
+      if (knownFormOwnerKeys.contains(key)) {
         return Optional.empty();
       }
-      var indexed = formsByOwner.get(ownerKey + KEY_SEPARATOR + formName);
-      if (indexed != null) {
-        return Optional.of(indexed);
-      }
-      // Владелец мог быть зарегистрирован без типа (нераспознанная группа): отступаем
-      // только на этот индекс, иначе отсутствующий Catalog.X получил бы форму Document.X
+      // Владелец мог быть зарегистрирован без типа: отступаем только на этот индекс
       var simpleOwner = objectName(ownerKey);
       if (!simpleOwner.equals(ownerKey)) {
-        var untypedIndexed = untypedFormsByOwner.get(simpleOwner + KEY_SEPARATOR + formName);
-        if (untypedIndexed != null) {
-          var untypedCount = untypedFormOwnerCounts.get(simpleOwner + KEY_SEPARATOR + formName);
-          if (untypedCount != null && untypedCount.get() > 1) {
-            return Optional.empty();
-          }
-          return Optional.of(untypedIndexed);
+        var untyped = untypedFormsByOwner.get(simpleOwner + KEY_SEPARATOR + formName);
+        if (untyped != null) {
+          return Optional.of(untyped);
         }
       }
       return formFileNextToOwner(ownerKey, formName);
@@ -269,10 +275,6 @@ public final class ProjectLayout {
 
     // Без владельца отдаём файл только при уникальном имени формы: иначе легко вернуть
     // чужую форму и напечатать одно замечание вместо нескольких разных
-    var count = formNameCounts.get(formName);
-    if (count == null || count.get() != 1) {
-      return Optional.empty();
-    }
     return Optional.ofNullable(formsByName.get(formName));
   }
 
@@ -292,19 +294,13 @@ public final class ProjectLayout {
     return Files.isRegularFile(edtCandidate) ? Optional.of(edtCandidate) : Optional.empty();
   }
 
-  private static void index(Path root, Path path, List<String> preferredExtensions,
-                            Map<String, Path> objects,
-                            Map<String, AtomicInteger> objectKeyCounts,
-                            Map<String, Path> objectsByName,
-                            Map<String, AtomicInteger> objectNameCounts,
-                            Map<String, Path> untypedObjects,
-                            Map<String, AtomicInteger> untypedObjectCounts,
-                            Map<String, Path> formsByOwner,
-                            Map<String, AtomicInteger> formOwnerCounts,
-                            Map<String, Path> untypedFormsByOwner,
-                            Map<String, AtomicInteger> untypedFormOwnerCounts,
-                            Map<String, Path> formsByName,
-                            Map<String, AtomicInteger> formNameCounts) {
+  private static void index(Path root, Path path,
+                            Map<String, List<Path>> objects,
+                            Map<String, List<Path>> objectsByName,
+                            Map<String, List<Path>> untypedObjects,
+                            Map<String, List<Path>> formsByOwner,
+                            Map<String, List<Path>> untypedFormsByOwner,
+                            Map<String, List<Path>> formsByName) {
     var fileName = path.getFileName().toString();
     var dot = fileName.lastIndexOf('.');
     if (dot <= 0) {
@@ -313,126 +309,142 @@ public final class ProjectLayout {
     var base = fileName.substring(0, dot);
     var extension = fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
     var parent = path.getParent();
-    var parentName = parent == null || parent.getFileName() == null
-      ? "" : parent.getFileName().toString();
+    var parentName = nameOf(parent);
 
     // EDT: <Объект>/Forms/<Форма>/Form.form
     if ("form".equalsIgnoreCase(base) && "form".equals(extension)) {
       registerForm(parent == null ? null : parent.getParent(), parentName, path,
-        preferredExtensions, formsByOwner, formOwnerCounts, untypedFormsByOwner,
-        untypedFormOwnerCounts, formsByName, formNameCounts);
+        formsByOwner, untypedFormsByOwner, formsByName);
       return;
     }
     // Designer: <Объект>/Forms/<Форма>.xml
     if ("forms".equalsIgnoreCase(parentName) && "xml".equals(extension)) {
-      registerForm(parent, base, path, preferredExtensions,
-        formsByOwner, formOwnerCounts, untypedFormsByOwner, untypedFormOwnerCounts,
-        formsByName, formNameCounts);
+      registerForm(parent, base, path, formsByOwner, untypedFormsByOwner, formsByName);
       return;
     }
     if (base.equalsIgnoreCase(parentName)) {
       var group = parent == null ? null : parent.getParent();
-      registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
-        untypedObjects, untypedObjectCounts,
-        preferredExtensions, groupType(nameOf(group)), base, path);
+      registerObject(objects, objectsByName, untypedObjects,
+        groupType(nameOf(group)), base, path);
       return;
     }
     // Часть объектов Designer выгружается одним файлом в каталоге группы
     // (например, Roles/Администратор.xml): файл лежит на втором уровне от корня.
     var group = parent == null ? null : parent.getParent();
     if ("xml".equals(extension) && group != null && group.equals(root)) {
-      registerObject(objects, objectKeyCounts, objectsByName, objectNameCounts,
-        untypedObjects, untypedObjectCounts,
-        preferredExtensions, groupType(parentName), base, path);
+      registerObject(objects, objectsByName, untypedObjects,
+        groupType(parentName), base, path);
     }
   }
 
-  private static void registerObject(Map<String, Path> objects,
-                                     Map<String, AtomicInteger> objectKeyCounts,
-                                     Map<String, Path> objectsByName,
-                                     Map<String, AtomicInteger> objectNameCounts,
-                                     Map<String, Path> untypedObjects,
-                                     Map<String, AtomicInteger> untypedObjectCounts,
-                                     List<String> preferredExtensions,
+  private static void registerObject(Map<String, List<Path>> objects,
+                                     Map<String, List<Path>> objectsByName,
+                                     Map<String, List<Path>> untypedObjects,
                                      String type, String name, Path path) {
-    var key = type == null ? name : type + "." + name;
-    putUnique(objects, objectKeyCounts, key, path, preferredExtensions,
-      "Объект метаданных");
-    putUnique(objectsByName, objectNameCounts, name, path, preferredExtensions,
-      "Объект метаданных с простым именем");
+    add(objects, type == null ? name : type + "." + name, path);
+    add(objectsByName, name, path);
     if (type == null) {
-      putUnique(untypedObjects, untypedObjectCounts, name, path, preferredExtensions,
-        "Объект метаданных нераспознанной группы");
+      add(untypedObjects, name, path);
     }
   }
 
   private static void registerForm(Path formsDir, String formName, Path path,
-                                   List<String> preferredExtensions,
-                                   Map<String, Path> formsByOwner,
-                                   Map<String, AtomicInteger> formOwnerCounts,
-                                   Map<String, Path> untypedFormsByOwner,
-                                   Map<String, AtomicInteger> untypedFormOwnerCounts,
-                                   Map<String, Path> formsByName,
-                                   Map<String, AtomicInteger> formNameCounts) {
+                                   Map<String, List<Path>> formsByOwner,
+                                   Map<String, List<Path>> untypedFormsByOwner,
+                                   Map<String, List<Path>> formsByName) {
     var ownerDir = formsDir == null ? null : formsDir.getParent();
     var ownerName = nameOf(ownerDir);
     var ownerType = groupType(nameOf(ownerDir == null ? null : ownerDir.getParent()));
-    var ownerKey = ownerType == null ? ownerName : ownerType + "." + ownerName;
-    putUnique(formsByOwner, formOwnerCounts, ownerKey + KEY_SEPARATOR + formName, path,
-      preferredExtensions, "Форма");
+    add(formsByOwner, (ownerType == null ? ownerName : ownerType + "." + ownerName)
+      + KEY_SEPARATOR + formName, path);
     if (ownerType == null) {
-      putUnique(untypedFormsByOwner, untypedFormOwnerCounts, ownerName + KEY_SEPARATOR + formName,
-        path, preferredExtensions, "Форма нераспознанной группы");
+      add(untypedFormsByOwner, ownerName + KEY_SEPARATOR + formName, path);
     }
-    formsByName.putIfAbsent(formName, path);
-    formNameCounts.computeIfAbsent(formName, name -> new AtomicInteger()).incrementAndGet();
+    add(formsByName, formName, path);
+  }
+
+  private static void add(Map<String, List<Path>> buckets, String key, Path path) {
+    buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(path);
   }
 
   /**
-   * Регистрирует файл по ключу. Повторная регистрация ключа с другим файлом не
-   * перезаписывает первый, а увеличивает счётчик: поиск по такому ключу вернёт
-   * пустой результат вместо случайного файла.
+   * Разрешает накопленные кандидаты в однозначное соответствие ключ → файл.
    *
-   * <p>Исключение — смешанное дерево форматов: если ровно один из двух файлов
-   * соответствует предпочтительным расширениям выбранного формата выгрузки,
-   * побеждает он, а коллизия не фиксируется.
+   * <p>Кандидаты группируются по сигнатуре: одинаковые сигнатуры — представления одного
+   * объекта в разных форматах, разные сигнатуры — разные объекты. Группа из одной
+   * сигнатуры разрешается выбором представления предпочтительного формата; несколько
+   * сигнатур — неоднозначность: ключ не попадает в результат, пишется предупреждение.
+   *
+   * <p>Разрешение выполняется после полного сбора, поэтому не зависит от порядка обхода.
    */
-  private static void putUnique(Map<String, Path> files, Map<String, AtomicInteger> counts,
-                                String key, Path path, List<String> preferredExtensions,
-                                String what) {
-    var existing = files.putIfAbsent(key, path);
-    if (existing == null || existing.equals(path)) {
-      return;
-    }
-    if (!preferredExtensions.isEmpty()) {
-      var existingPreferred = isPreferred(existing, preferredExtensions);
-      var newPreferred = isPreferred(path, preferredExtensions);
-      if (newPreferred && !existingPreferred) {
-        files.put(key, path);
+  private static Map<String, Path> resolve(Path root, Map<String, List<Path>> buckets,
+                                           List<String> preferredExtensions, String what) {
+    var result = new HashMap<String, Path>();
+    buckets.forEach((key, paths) -> {
+      var bySignature = new LinkedHashMap<String, List<Path>>();
+      for (var path : paths) {
+        bySignature.computeIfAbsent(signature(root, path), sig -> new ArrayList<>()).add(path);
+      }
+      if (bySignature.size() > 1) {
+        LOGGER.warn("{} с ключом '{}' найден в нескольких независимых расположениях: {}. "
+            + "Поиск по этому ключу будет возвращать пустой результат.",
+          what, key, bySignature.values().stream().map(ProjectLayout::choose).toList());
         return;
       }
-      if (existingPreferred && !newPreferred) {
-        return;
+      result.put(key, choose(paths, preferredExtensions));
+    });
+    return result;
+  }
+
+  /**
+   * Выбирает одно представление из файлов с одинаковой сигнатурой: сначала файл
+   * предпочтительного расширения, иначе — стабильно первый по строковому порядку.
+   */
+  private static Path choose(List<Path> options) {
+    return choose(options, List.of());
+  }
+
+  private static Path choose(List<Path> options, List<String> preferredExtensions) {
+    for (var extension : preferredExtensions) {
+      var preferred = options.stream()
+        .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
+          .endsWith(extension))
+        .sorted()
+        .findFirst();
+      if (preferred.isPresent()) {
+        return preferred.get();
       }
     }
-    counts.computeIfAbsent(key, k -> new AtomicInteger(1)).incrementAndGet();
-    LOGGER.warn("{} с ключом '{}' найден в нескольких файлах: {}, {}. "
-        + "Поиск по этому ключу будет возвращать пустой результат.",
-      what, key, existing, path);
+    return options.stream().sorted().findFirst().orElseThrow();
   }
 
-  private static boolean isPreferred(Path path, List<String> preferredExtensions) {
-    var fileName = path.getFileName().toString().toLowerCase(Locale.ROOT);
-    return preferredExtensions.stream().anyMatch(fileName::endsWith);
-  }
-
-  private static Optional<Path> uniqueValue(Map<String, Path> files,
-                                            Map<String, AtomicInteger> counts, String key) {
-    var count = counts.get(key);
-    if (count != null && count.get() > 1) {
-      return Optional.empty();
+  /**
+   * Сигнатура расположения: путь от корня без ведущего каталога {@code src}, без
+   * расширения и без хвоста {@code Form.form}. Одинаковая сигнатура означает один и
+   * тот же объект или форму, записанные в разных форматах.
+   */
+  private static String signature(Path root, Path path) {
+    var relative = root.relativize(path.toAbsolutePath().normalize());
+    var parts = new ArrayList<String>();
+    for (var part : relative) {
+      parts.add(part.toString());
     }
-    return Optional.ofNullable(files.get(key));
+    if (!parts.isEmpty() && EDT_SOURCE_DIR.equals(parts.get(0)) && parts.size() > 1) {
+      parts.remove(0);
+    }
+    if (!parts.isEmpty() && EDT_FORM_FILE.equals(parts.get(parts.size() - 1))) {
+      parts.remove(parts.size() - 1);
+    } else if (!parts.isEmpty()) {
+      var last = parts.get(parts.size() - 1);
+      var dot = last.lastIndexOf('.');
+      if (dot > 0) {
+        parts.set(parts.size() - 1, last.substring(0, dot));
+      }
+    }
+    if (parts.size() > 1 && parts.get(parts.size() - 1).equals(parts.get(parts.size() - 2))) {
+      parts.remove(parts.size() - 1);
+    }
+    return String.join("/", parts);
   }
 
   private static String nameOf(Path dir) {

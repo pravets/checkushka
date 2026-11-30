@@ -198,6 +198,44 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void ambiguousFullKeyDoesNotFallBackToUntyped() throws IOException {
+    touch(root.resolve("a/Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("b/Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("Legacy/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Catalog.Товары")).isEmpty();
+    assertThat(layout.fileOf("Товары")).isEmpty();
+  }
+
+  @Test
+  void namePreferenceDoesNotHideDifferentTypes() throws IOException {
+    var catalog = touch(root.resolve("Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("src/Documents/Товары/Товары.mdo"));
+
+    var layout = ProjectLayout.scan(root, SourceFormat.DESIGNER);
+
+    assertThat(layout.fileOf("Catalog.Товары")).contains(catalog);
+    // Разные типы под одним простым именем остаются неоднозначностью
+    assertThat(layout.fileOf("Товары")).isEmpty();
+  }
+
+  @Test
+  void resultDoesNotDependOnTraversalOrder() throws IOException {
+    touch(root.resolve("a/Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("b/Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("c/Catalogs/Товары/Товары.mdo"));
+
+    for (var format : new SourceFormat[] {SourceFormat.DESIGNER, SourceFormat.EDT,
+        SourceFormat.AUTO}) {
+      assertThat(ProjectLayout.scan(root, format).fileOf("Catalog.Товары"))
+        .as("формат %s", format)
+        .isEmpty();
+    }
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
