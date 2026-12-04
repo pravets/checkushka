@@ -166,22 +166,22 @@ class ProjectLayoutTest {
 
   @Test
   void doesNotResolveMissingTypeThroughAnotherType() throws IOException {
-    touch(root.resolve("Documents/Товары/Товары.xml"));
+    var document = touch(root.resolve("Documents/Товары/Товары.xml"));
 
     var layout = ProjectLayout.scan(root);
 
-    assertThat(layout.fileOf("Document.Товары")).isPresent();
+    assertThat(layout.fileOf("Document.Товары")).contains(document);
     assertThat(layout.fileOf("Catalog.Товары")).isEmpty();
   }
 
   @Test
   void doesNotResolveMissingTypeThroughAnotherTypeForm() throws IOException {
     touch(root.resolve("Documents/Товары/Товары.xml"));
-    touch(root.resolve("Documents/Товары/Forms/ФормаЭлемента.xml"));
+    var documentForm = touch(root.resolve("Documents/Товары/Forms/ФормаЭлемента.xml"));
 
     var layout = ProjectLayout.scan(root);
 
-    assertThat(layout.formFile("Document.Товары", "ФормаЭлемента")).isPresent();
+    assertThat(layout.formFile("Document.Товары", "ФормаЭлемента")).contains(documentForm);
     assertThat(layout.formFile("Catalog.Товары", "ФормаЭлемента")).isEmpty();
   }
 
@@ -222,7 +222,7 @@ class ProjectLayoutTest {
   }
 
   @Test
-  void resultDoesNotDependOnTraversalOrder() throws IOException {
+  void ambiguousKeyStaysEmptyForEveryFormat() throws IOException {
     touch(root.resolve("a/Catalogs/Товары/Товары.xml"));
     touch(root.resolve("b/Catalogs/Товары/Товары.xml"));
     touch(root.resolve("c/Catalogs/Товары/Товары.mdo"));
@@ -237,13 +237,13 @@ class ProjectLayoutTest {
 
   @Test
   void resolvesMixedTreeFormWithLowercaseEdtFileName() throws IOException {
-    touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+    var designerForm = touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
     var edtForm = touch(root.resolve("src/Catalogs/Товары/Forms/ФормаЭлемента/form.form"));
 
     var designer = ProjectLayout.scan(root, SourceFormat.DESIGNER);
     var edt = ProjectLayout.scan(root, SourceFormat.EDT);
 
-    assertThat(designer.formFile("Catalog.Товары", "ФормаЭлемента")).isPresent();
+    assertThat(designer.formFile("Catalog.Товары", "ФормаЭлемента")).contains(designerForm);
     assertThat(edt.formFile("Catalog.Товары", "ФормаЭлемента")).contains(edtForm);
   }
 
@@ -307,6 +307,93 @@ class ProjectLayoutTest {
 
     assertThat(layout.fileOf("Catalog.Нет")).isEmpty();
     assertThat(layout.formFile(null, "Нет")).isEmpty();
+  }
+
+  @Test
+  void findsUntypedObjectByFullRefWhenSimpleNameIsUnique() throws IOException {
+    var file = touch(root.resolve("Legacy/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    // Группа Legacy не распознана, но простое имя уникально — откат допустим
+    assertThat(layout.fileOf("Catalog.Товары")).contains(file);
+  }
+
+  @Test
+  void findsUntypedFormByFullRefWhenOwnerNameIsUnique() throws IOException {
+    touch(root.resolve("Legacy/Товары/Товары.xml"));
+    var form = touch(root.resolve("Legacy/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.formFile("Catalog.Товары", "ФормаЭлемента")).contains(form);
+  }
+
+  @Test
+  void doesNotPickFormForAmbiguousSimpleOwnerName() throws IOException {
+    touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+    touch(root.resolve("Legacy/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    // Простое имя владельца связано с двумя каталогами объектов: форму не угадываем
+    assertThat(layout.formFile("Товары", "ФормаЭлемента")).isEmpty();
+  }
+
+  @Test
+  void doesNotResolveNestedMdoRef() throws IOException {
+    touch(root.resolve("Catalogs/Товары/Товары.xml"));
+    touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    // Вложенная ссылка в индекс не попадает — поиск объекта возвращает пусто
+    assertThat(layout.fileOf("Catalog.Товары.Form.ФормаЭлемента")).isEmpty();
+  }
+
+  @Test
+  void distinguishesFlatSameNamedObjectsOfDifferentTypes() throws IOException {
+    var catalog = touch(root.resolve("Catalogs/Товары.xml"));
+    var document = touch(root.resolve("Documents/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Catalog.Товары")).contains(catalog);
+    assertThat(layout.fileOf("Document.Товары")).contains(document);
+    assertThat(layout.fileOf("Товары")).isEmpty();
+  }
+
+  @Test
+  void recognizesXdtoPackageGroupWhenNameCollides() throws IOException {
+    var packageFile = touch(root.resolve("XDTOPackages/Пакет/Пакет.xml"));
+    touch(root.resolve("Legacy/Пакет/Пакет.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    // Без распознавания группы XDTOPackages файл нашёлся бы только как нетипизированный,
+    // а неоднозначное простое имя дало бы пустой результат
+    assertThat(layout.fileOf("XDTOPackage.Пакет")).contains(packageFile);
+  }
+
+  @Test
+  void prefersSelectedFormatForFormWithSharedSignature() throws IOException {
+    var designerForm = touch(root.resolve("Catalogs/Товары/Forms/ФормаЭлемента.xml"));
+    var edtForm = touch(root.resolve("src/Catalogs/Товары/Forms/ФормаЭлемента/Form.form"));
+
+    var designer = ProjectLayout.scan(root, SourceFormat.DESIGNER);
+    var edt = ProjectLayout.scan(root, SourceFormat.EDT);
+
+    assertThat(designer.formFile("Catalog.Товары", "ФормаЭлемента")).contains(designerForm);
+    assertThat(edt.formFile("Catalog.Товары", "ФормаЭлемента")).contains(edtForm);
+  }
+
+  @Test
+  void returnsEmptyForBlankObjectRef() {
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf(null)).isEmpty();
+    assertThat(layout.fileOf("")).isEmpty();
+    assertThat(layout.fileOf("   ")).isEmpty();
   }
 
   private static Path touch(Path path) throws IOException {

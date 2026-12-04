@@ -20,6 +20,10 @@
  */
 package ru.pravets.checkushka.core.source;
 
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+
 /**
  * Формат выгрузки конфигурации.
  */
@@ -33,6 +37,33 @@ public enum SourceFormat {
 
   /** Проект 1С:EDT: {@code Configuration.mdo} внутри {@code src/Configuration}. */
   EDT;
+
+  /**
+   * Расширения файлов, предпочитаемые при совпадении представлений одного объекта.
+   *
+   * <p>Пустой список означает отсутствие предпочтений: представление выбирается
+   * стабильно по строковому порядку пути.
+   *
+   * @return расширения с точкой в начале
+   */
+  public List<String> preferredExtensions() {
+    return switch (this) {
+      case DESIGNER -> List.of(".xml");
+      case EDT -> List.of(".mdo", ".form");
+      case AUTO -> List.of();
+    };
+  }
+
+  /**
+   * Определяет формат по расширению файла метаданных.
+   *
+   * @param file файл
+   * @return {@link #EDT} для {@code .mdo} и {@code .form}, иначе {@link #DESIGNER}
+   */
+  public static SourceFormat of(Path file) {
+    var name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+    return name.endsWith(".mdo") || name.endsWith(".form") ? EDT : DESIGNER;
+  }
 
   /**
    * Разбирает формат по имени без учёта регистра.
