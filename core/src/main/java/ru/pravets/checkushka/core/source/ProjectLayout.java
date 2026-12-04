@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -228,9 +229,11 @@ public final class ProjectLayout {
         // файл объекта не того типа
         return Optional.empty();
       }
-      // Полный ключ не зарегистрирован вовсе: группа каталога могла быть не распознана
+      // Полный ключ не зарегистрирован вовсе: группа каталога могла быть не распознана.
+      // Откат допустим только при уникальном простом имени: иначе вернули бы файл
+      // объекта другого типа
       var simpleName = objectName(mdoRef);
-      if (!simpleName.equals(mdoRef)) {
+      if (!simpleName.equals(mdoRef) && isUniqueName(simpleName)) {
         return Optional.ofNullable(untypedObjects.get(simpleName));
       }
       return Optional.empty();
@@ -239,6 +242,20 @@ public final class ProjectLayout {
       return Optional.empty();
     }
     return Optional.ofNullable(objectsByName.get(mdoRef));
+  }
+
+  /**
+   * Проверяет, что простое имя не встречается у объектов разных типов.
+   */
+  private boolean isUniqueName(String simpleName) {
+    return knownObjectNames.contains(simpleName) && objectsByName.containsKey(simpleName);
+  }
+
+  /**
+   * Проверяет, что простое имя владельца формы не встречается у объектов разных типов.
+   */
+  private boolean isUniqueOwnerName(String simpleOwner) {
+    return isUniqueName(simpleOwner);
   }
 
   /**
@@ -262,9 +279,10 @@ public final class ProjectLayout {
       if (knownFormOwnerKeys.contains(key)) {
         return Optional.empty();
       }
-      // Владелец мог быть зарегистрирован без типа: отступаем только на этот индекс
+      // Владелец мог быть зарегистрирован без типа: отступаем только на этот индекс и
+      // только при уникальном простом имени владельца
       var simpleOwner = objectName(ownerKey);
-      if (!simpleOwner.equals(ownerKey)) {
+      if (!simpleOwner.equals(ownerKey) && isUniqueOwnerName(simpleOwner)) {
         var untyped = untypedFormsByOwner.get(simpleOwner + KEY_SEPARATOR + formName);
         if (untyped != null) {
           return Optional.of(untyped);
@@ -376,6 +394,10 @@ public final class ProjectLayout {
    * сигнатуры разрешается выбором представления предпочтительного формата; несколько
    * сигнатур — неоднозначность: ключ не попадает в результат, пишется предупреждение.
    *
+   * <p>Два файла одного формата внутри одной сигнатуры — тоже неоднозначность: один
+   * объект не может быть выгружен дважды в одном формате, и молча выбирать нельзя.
+   * Объединение допускается только между разными форматами.
+   *
    * <p>Разрешение выполняется после полного сбора, поэтому не зависит от порядка обхода.
    */
   private static Map<String, Path> resolve(Path root, Map<String, List<Path>> buckets,
@@ -392,9 +414,37 @@ public final class ProjectLayout {
           what, key, bySignature.values().stream().map(ProjectLayout::choose).toList());
         return;
       }
-      result.put(key, choose(paths, preferredExtensions));
+      var sameSignature = bySignature.values().iterator().next();
+      if (hasSameFormatDuplicates(sameSignature)) {
+        LOGGER.warn("{} с ключом '{}' выгружен несколько раз в одном формате: {}. "
+            + "Поиск по этому ключу будет возвращать пустой результат.",
+          what, key, sameSignature);
+        return;
+      }
+      result.put(key, choose(sameSignature, preferredExtensions));
     });
     return result;
+  }
+
+  /**
+   * Проверяет, что среди кандидатов одного объекта нет двух файлов одного формата.
+   */
+  private static boolean hasSameFormatDuplicates(List<Path> paths) {
+    var formats = new HashSet<String>();
+    for (var path : paths) {
+      if (!formats.add(formatOf(path))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String formatOf(Path path) {
+    var fileName = path.getFileName().toString().toLowerCase(Locale.ROOT);
+    if (fileName.endsWith(".mdo") || fileName.endsWith(".form")) {
+      return "edt";
+    }
+    return "designer";
   }
 
   /**

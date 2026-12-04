@@ -269,6 +269,39 @@ class ProjectLayoutTest {
   }
 
   @Test
+  void doesNotFallBackWhenSimpleNameIsAmbiguous() throws IOException {
+    touch(root.resolve("Documents/Товары/Товары.xml"));
+    touch(root.resolve("Legacy/Товары/Товары.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.fileOf("Catalog.Товары")).isEmpty();
+    assertThat(layout.fileOf("Товары")).isEmpty();
+  }
+
+  @Test
+  void doesNotPickFormByAmbiguousOwnerName() throws IOException {
+    touch(root.resolve("Documents/Товары/Товары.xml"));
+    touch(root.resolve("Documents/Товары/Forms/ФормаЭлемента.xml"));
+    touch(root.resolve("Legacy/Товары/Товары.xml"));
+    touch(root.resolve("Legacy/Товары/Forms/ФормаЭлемента.xml"));
+
+    var layout = ProjectLayout.scan(root);
+
+    assertThat(layout.formFile("Catalog.Товары", "ФормаЭлемента")).isEmpty();
+  }
+
+  @Test
+  void doesNotMergeTwoFilesOfSameFormat() throws IOException {
+    touch(root.resolve("Catalogs/Catalogs.xml"));
+    touch(root.resolve("Catalogs/Catalogs/Catalogs.xml"));
+
+    var layout = ProjectLayout.scan(root, SourceFormat.DESIGNER);
+
+    assertThat(layout.fileOf("Catalog.Catalogs")).isEmpty();
+  }
+
+  @Test
   void returnsEmptyForUnknownObject() {
     var layout = ProjectLayout.scan(root);
 
