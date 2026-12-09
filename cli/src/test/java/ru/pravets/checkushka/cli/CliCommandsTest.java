@@ -28,11 +28,18 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.pravets.checkushka.core.check.Severity;
 import ru.pravets.checkushka.core.config.ConfigLoader;
+import ru.pravets.checkushka.core.config.ConfigTemplate;
 import ru.pravets.checkushka.core.engine.CheckRegistry;
 import ru.pravets.checkushka.core.engine.ChecksMode;
 
@@ -125,6 +132,46 @@ class CliCommandsTest {
       .isEqualTo(2);
     assertThat(Main.createCommandLine().execute("config", "init", "-o", file.toString(), "--force"))
       .isZero();
+  }
+
+  @Test
+  void configInitConcurrentCreatesExactlyOneFile() throws Exception {
+    var file = tempDir.resolve("checkushka.json");
+    int threadCount = 8;
+    var executor = Executors.newFixedThreadPool(threadCount);
+    var latch = new CountDownLatch(1);
+    var successes = new AtomicInteger();
+    var failures = new AtomicInteger();
+
+    try {
+      var futures = new ArrayList<Future<Void>>();
+      for (int i = 0; i < threadCount; i++) {
+        futures.add(executor.submit(() -> {
+          latch.await();
+          var code = Main.createCommandLine().execute("config", "init", "-o", file.toString());
+          if (code == 0) {
+            successes.incrementAndGet();
+          } else if (code == 2) {
+            failures.incrementAndGet();
+          } else {
+            throw new AssertionError("Неожиданный код выхода: " + code);
+          }
+          return null;
+        }));
+      }
+      latch.countDown();
+      for (var f : futures) {
+        f.get(10, TimeUnit.SECONDS);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(successes.get()).isEqualTo(1);
+    assertThat(failures.get()).isEqualTo(threadCount - 1);
+
+    assertThat(Files.readString(file, StandardCharsets.UTF_8))
+      .isEqualTo(ConfigTemplate.render());
   }
 
   @Test
