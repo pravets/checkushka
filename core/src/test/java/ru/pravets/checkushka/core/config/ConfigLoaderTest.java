@@ -21,12 +21,17 @@
 package ru.pravets.checkushka.core.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.pravets.checkushka.core.check.Severity;
 import ru.pravets.checkushka.core.engine.ChecksMode;
 import ru.pravets.checkushka.core.source.SourceFormat;
@@ -63,6 +68,72 @@ class ConfigLoaderTest {
     assertThat(config.format()).isEqualTo(SourceFormat.AUTO);
     assertThat(config.checks().mode()).isEqualTo(ChecksMode.ON);
     assertThat(config.checks().minSeverity()).isEqualTo(Severity.INFO);
+  }
+
+  @Test
+  void throwsForMissingExplicitConfig() {
+    var missing = projectDir.resolve("definitely-missing.json");
+
+    assertThatThrownBy(() -> new ConfigLoader().load(projectDir, missing))
+      .isInstanceOf(ConfigException.class)
+      .hasMessageContaining("definitely-missing.json");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "{\"source\": {\"format\": \"xml\"}}",
+    "{\"checks\": {\"mode\": \"norm\"}}",
+    "{\"checks\": {\"minSeverity\": \"MEGA\"}}",
+    "{\"checks\": {\"severity\": {\"MetadataOrder\": \"MEGA\"}}}"
+  })
+  void throwsForUnknownEnumValue(String json) throws IOException {
+    Files.writeString(projectDir.resolve("checkushka.json"), json);
+
+    assertThatThrownBy(() -> new ConfigLoader().load(projectDir, null))
+      .isInstanceOf(ConfigException.class)
+      .hasMessageContaining("Неизвестное значение");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "source.format, xml",
+    "checks.mode, norm",
+    "checks.minSeverity, MEGA"
+  })
+  void errorMessageContainsFieldNameAndValue(String field, String value) throws IOException {
+    var json = field.startsWith("checks.")
+      ? "{\"checks\": {\"" + field.substring("checks.".length()) + "\": \"" + value + "\"}}"
+      : "{\"source\": {\"format\": \"" + value + "\"}}";
+    Files.writeString(projectDir.resolve("checkushka.json"), json);
+
+    assertThatThrownBy(() -> new ConfigLoader().load(projectDir, null))
+      .isInstanceOf(ConfigException.class)
+      .hasMessageContaining(field)
+      .hasMessageContaining(value);
+  }
+
+  @Test
+  void severityOverrideErrorMentionsCheckKey() throws IOException {
+    Files.writeString(projectDir.resolve("checkushka.json"),
+      "{\"checks\": {\"severity\": {\"RoleForbiddenRight\": \"MEGA\"}}}");
+
+    assertThatThrownBy(() -> new ConfigLoader().load(projectDir, null))
+      .isInstanceOf(ConfigException.class)
+      .hasMessageContaining("checks.severity.RoleForbiddenRight")
+      .hasMessageContaining("MEGA");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "{\"source\": {}}",
+    "{\"checks\": {\"mode\": \"  \"}}",
+    "{\"checks\": {\"severity\": {\"MetadataOrder\": \"\"}}}"
+  })
+  void blankValuesFallBackToDefaults(String json) throws IOException {
+    Files.writeString(projectDir.resolve("checkushka.json"), json);
+
+    assertThatCode(() -> new ConfigLoader().load(projectDir, null))
+      .doesNotThrowAnyException();
   }
 
   @Test

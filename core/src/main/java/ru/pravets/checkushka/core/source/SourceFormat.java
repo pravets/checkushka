@@ -23,6 +23,7 @@ package ru.pravets.checkushka.core.source;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import ru.pravets.checkushka.core.config.ConfigException;
 
 /**
  * Формат выгрузки конфигурации.
@@ -68,11 +69,16 @@ public enum SourceFormat {
   /**
    * Разбирает формат по имени без учёта регистра.
    *
+   * <p>Пустое или неуказанное значение даёт {@code defaultValue}; неизвестное непустое
+   * значение — ошибку {@link ConfigException} с именем поля и ошибочным значением.
+   *
    * @param value        значение
    * @param defaultValue формат по умолчанию
+   * @param field        имя опции или поля конфигурации для сообщения об ошибке
    * @return формат
+   * @throws ConfigException если значение непустое и не совпадает ни с одним форматом
    */
-  public static SourceFormat parse(String value, SourceFormat defaultValue) {
+  public static SourceFormat parse(String value, SourceFormat defaultValue, String field) {
     if (value == null || value.isBlank()) {
       return defaultValue;
     }
@@ -81,6 +87,19 @@ public enum SourceFormat {
         return format;
       }
     }
-    return defaultValue;
+    throw new ConfigException("Неизвестное значение " + field + ": \"" + value.trim()
+      + "\"; допустимые: " + names());
+  }
+
+  private static String names() {
+    var values = values();
+    var result = new StringBuilder();
+    for (var index = 0; index < values.length; index++) {
+      if (index > 0) {
+        result.append(", ");
+      }
+      result.append(values[index].name());
+    }
+    return result.toString();
   }
 }

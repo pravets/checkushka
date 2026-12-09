@@ -20,6 +20,8 @@
  */
 package ru.pravets.checkushka.core.check;
 
+import ru.pravets.checkushka.core.config.ConfigException;
+
 /**
  * Важность замечания.
  */
@@ -44,11 +46,16 @@ public enum Severity {
   /**
    * Разбирает важность из конфигурации без учёта регистра.
    *
+   * <p>Пустое или неуказанное значение даёт {@code defaultValue}; неизвестное непустое
+   * значение — ошибку {@link ConfigException} с именем поля и ошибочным значением.
+   *
    * @param value        значение из файла
    * @param defaultValue важность по умолчанию
+   * @param field        имя опции или поля конфигурации для сообщения об ошибке
    * @return важность
+   * @throws ConfigException если значение непустое и не совпадает ни с одной важностью
    */
-  public static Severity parse(String value, Severity defaultValue) {
+  public static Severity parse(String value, Severity defaultValue, String field) {
     if (value == null || value.isBlank()) {
       return defaultValue;
     }
@@ -57,6 +64,19 @@ public enum Severity {
         return severity;
       }
     }
-    return defaultValue;
+    throw new ConfigException("Неизвестное значение " + field + ": \"" + value.trim()
+      + "\"; допустимые: " + names());
+  }
+
+  private static String names() {
+    var values = values();
+    var result = new StringBuilder();
+    for (var index = 0; index < values.length; index++) {
+      if (index > 0) {
+        result.append(", ");
+      }
+      result.append(values[index].name());
+    }
+    return result.toString();
   }
 }

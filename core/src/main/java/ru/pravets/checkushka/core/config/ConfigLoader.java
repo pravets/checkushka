@@ -54,14 +54,22 @@ public final class ConfigLoader {
   /**
    * Загружает конфигурацию.
    *
+   * <p>Явно указанный файл должен существовать; его отсутствие — ошибка
+   * {@link ConfigException}. Без явного пути отсутствие {@code checkushka.json}
+   * в корне проекта применяет настройки по умолчанию. Неизвестные ключи игнорируются,
+   * ошибки разбора сообщаются понятным текстом.
+   *
    * @param projectRoot    корень проекта
    * @param explicitConfig явный путь к файлу или {@code null}
    * @return конфигурация
-   * @throws ConfigException если файл найден, но не разбирается
+   * @throws ConfigException если файл найден, но не разбирается, или явный файл не найден
    */
   public CheckushkaConfig load(Path projectRoot, Path explicitConfig) {
     var file = explicitConfig != null ? explicitConfig : projectRoot.resolve(FILE_NAME);
     if (!Files.isRegularFile(file)) {
+      if (explicitConfig != null) {
+        throw new ConfigException("Не найден конфигурационный файл: " + file);
+      }
       return CheckushkaConfig.defaults();
     }
 
@@ -76,16 +84,16 @@ public final class ConfigLoader {
     }
 
     var language = text(root, "language", "ru");
-    var format = SourceFormat.valueOf(
-      text(root.path("source"), "format", "auto").toUpperCase(java.util.Locale.ROOT));
+    var format = SourceFormat.parse(
+      text(root.path("source"), "format", "auto"), SourceFormat.AUTO, "source.format");
     var checks = root.path("checks");
     var parsedParameters = parameters(checks.path("parameters"));
     var settings = new CheckSettings(
-      ChecksMode.parse(text(checks, "mode", "on"), ChecksMode.ON),
+      ChecksMode.parse(text(checks, "mode", "on"), ChecksMode.ON, "checks.mode"),
       keys(checks.path("keys")),
       parsedParameters.values(),
       severities(checks.path("severity")),
-      Severity.parse(text(checks, "minSeverity", "info"), Severity.INFO),
+      Severity.parse(text(checks, "minSeverity", "info"), Severity.INFO, "checks.minSeverity"),
       ignoreRules(root.path("ignore")),
       parsedParameters.disabled());
 
@@ -183,7 +191,9 @@ public final class ConfigLoader {
     while (fields.hasNext()) {
       var entry = fields.next();
       if (entry.getValue().isTextual()) {
-        result.put(entry.getKey(), Severity.parse(entry.getValue().asText(), Severity.MINOR));
+        result.put(entry.getKey(),
+          Severity.parse(entry.getValue().asText(), Severity.MINOR,
+            "checks.severity." + entry.getKey()));
       }
     }
     return result;

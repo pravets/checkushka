@@ -22,9 +22,16 @@ package ru.pravets.checkushka.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CheckCommandTest {
 
@@ -48,6 +55,61 @@ class CheckCommandTest {
   }
 
   @Test
+  void returnsErrorForMissingExplicitConfig() {
+    var exitCode = Main.createCommandLine()
+      .execute("check", projectDir.toString(), "--config", "definitely-missing.json");
+
+    assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "--severity, NOT_A_LEVEL",
+    "--format, yaml",
+    "--fail-on, MAJORLY"
+  })
+  void returnsErrorForUnknownEnumOption(String option, String value) {
+    var exitCode = Main.createCommandLine()
+      .execute("check", projectDir.toString(), option, value);
+
+    assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "--severity, NOT_A_LEVEL",
+    "--format, yaml",
+    "--fail-on, MAJORLY"
+  })
+  void enumOptionErrorNamesOptionAndValue(String option, String value) {
+    var err = tapStdErr(() -> Main.createCommandLine()
+      .execute("check", projectDir.toString(), option, value));
+
+    assertThat(err)
+      .contains(option)
+      .contains(value)
+      .doesNotContain("Замечания");
+  }
+
+  @Test
+  void missingExplicitConfigErrorNamesFile() {
+    var err = tapStdErr(() -> Main.createCommandLine()
+      .execute("check", projectDir.toString(), "--config", "definitely-missing.json"));
+
+    assertThat(err).contains("definitely-missing.json");
+  }
+
+  @Test
+  void acceptsEnumOptionInLowerCase() {
+    var err = tapStdErr(() -> Main.createCommandLine()
+      .execute("check", projectDir.toString(), "--severity", "major"));
+
+    assertThat(err)
+      .doesNotContain("Invalid value for option '--severity'")
+      .doesNotContain("Неизвестное значение");
+  }
+
+  @Test
   void helpIsAvailable() {
     var exitCode = Main.createCommandLine().execute("--help");
 
@@ -59,5 +121,23 @@ class CheckCommandTest {
     var commandLine = Main.createCommandLine();
 
     assertThat(commandLine.getSubcommands()).containsKey("check");
+  }
+
+  /**
+   * Выполняет действие, перехватывая stderr, и возвращает его текст в UTF-8.
+   *
+   * @param action действие: запуск команды
+   * @return содержимое stderr
+   */
+  private static String tapStdErr(Runnable action) {
+    var buffer = new ByteArrayOutputStream();
+    var original = System.err;
+    System.setErr(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    try {
+      action.run();
+      return buffer.toString(StandardCharsets.UTF_8);
+    } finally {
+      System.setErr(original);
+    }
   }
 }
