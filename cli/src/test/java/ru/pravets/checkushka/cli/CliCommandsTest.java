@@ -128,6 +128,46 @@ class CliCommandsTest {
   }
 
   @Test
+  void configInitConcurrentCreatesExactlyOneFile() throws Exception {
+    var file = tempDir.resolve("checkushka.json");
+    int threadCount = 8;
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(threadCount);
+    var latch = new java.util.concurrent.CountDownLatch(1);
+    var successes = new java.util.concurrent.atomic.AtomicInteger();
+    var failures = new java.util.concurrent.atomic.AtomicInteger();
+
+    try {
+      var futures = new java.util.ArrayList<java.util.concurrent.Future<Void>>();
+      for (int i = 0; i < threadCount; i++) {
+        futures.add(executor.submit(() -> {
+          latch.await();
+          var code = Main.createCommandLine().execute("config", "init", "-o", file.toString());
+          if (code == 0) {
+            successes.incrementAndGet();
+          } else if (code == 2) {
+            failures.incrementAndGet();
+          } else {
+            throw new AssertionError("Unexpected exit code: " + code);
+          }
+          return null;
+        }));
+      }
+      latch.countDown();
+      for (var f : futures) {
+        f.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(successes.get()).isEqualTo(1);
+    assertThat(failures.get()).isEqualTo(threadCount - 1);
+
+    var config = new ConfigLoader().load(tempDir, file);
+    assertThat(config.checks().mode()).isEqualTo(ChecksMode.ON);
+  }
+
+  @Test
   void checkCommandIsRegistered() {
     var commandLine = Main.createCommandLine();
 

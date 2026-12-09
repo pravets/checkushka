@@ -22,8 +22,10 @@ package ru.pravets.checkushka.cli;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.concurrent.Callable;
 import picocli.CommandLine;
 import ru.pravets.checkushka.core.config.ConfigTemplate;
@@ -50,18 +52,28 @@ public final class ConfigInitCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     var target = output != null ? output : Path.of(ConfigTemplate.FILE_NAME);
-    if (Files.exists(target) && !force) {
-      System.err.println("Файл уже существует: " + target + " (используйте --force)");
-      return 2;
-    }
     try {
       var parent = target.toAbsolutePath().getParent();
       if (parent != null) {
         Files.createDirectories(parent);
       }
-      Files.writeString(target, ConfigTemplate.render(), StandardCharsets.UTF_8);
+      if (force) {
+        Files.writeString(
+            target,
+            ConfigTemplate.render(),
+            StandardCharsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE);
+      } else {
+        Files.writeString(
+            target, ConfigTemplate.render(), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+      }
       System.out.println("Создан " + target);
       return 0;
+    } catch (FileAlreadyExistsException e) {
+      System.err.println("Файл уже существует: " + target + " (используйте --force)");
+      return 2;
     } catch (IOException e) {
       System.err.println("Ошибка записи " + target + ": " + e.getMessage());
       return 2;
