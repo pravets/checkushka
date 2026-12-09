@@ -21,6 +21,7 @@
 package ru.pravets.checkushka.core.source;
 
 import com.github._1c_syntax.bsl.mdclasses.MDClasses;
+import com.github._1c_syntax.bsl.mdclasses.Solution;
 import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -29,6 +30,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 /**
  * Загрузка проекта: поиск файла конфигурации, разбор модели через mdclasses,
@@ -85,9 +90,148 @@ public final class ProjectLoader {
         "Модель разобрана не из выбранного файла конфигурации: файл " + configurationFile
           + " (" + format + "), а модель построена из источника " + modelSource);
     }
+    verifyModelBelongsTo(configurationFile, solution);
 
     return new Project(path, configurationFile, format, solution,
-      ProjectLayout.scan(sourceRoot), SourceOrderReader.read(configurationFile, format));
+      ProjectLayout.scan(sourceRoot, format), SourceOrderReader.read(configurationFile, format));
+  }
+
+  /**
+   * Проверяет, что базовая конфигурация модели принадлежит выбранному файлу.
+   *
+   * <p>{@code MDClasses.createSolution} обходит каталог и берёт базой первую найденную
+   * конфигурацию, порядок обхода не задан. Поэтому при двух самостоятельных
+   * конфигурациях одного формата (например, {@code A/Configuration.xml} и
+   * {@code B/nested/Configuration.xml}) модель может относиться к соседней выгрузке,
+   * хотя {@code configurationFile} выбран из другой. Проверка формата такое расхождение
+   * не ловит: оба файла одного формата.
+   *
+   * <p>Сверяются {@code uuid} и имя: они есть в обоих форматах выгрузки. Если из файла
+   * ничего прочитать не удалось, проверка не выполняется — модель могла собраться из
+   * нестандартной выгрузки, и падать на этом незачем.
+   *
+   * @param configurationFile выбранный файл конфигурации
+   * @param solution          разобранная модель
+   * @throws ProjectException если модель построена из другой конфигурации
+   */
+  private static void verifyModelBelongsTo(Path configurationFile, Solution solution) {
+    var declared = readDeclaration(configurationFile);
+    if (!declared.hasUuidOrName()) {
+      return;
+    }
+    var base = solution.getBaseConfiguration();
+    if (declared.uuid() != null
+      && base.getUuid() != null
+      && !declared.uuid().equalsIgnoreCase(base.getUuid())) {
+      throw modelMismatch(configurationFile, declared.uuid(), declared.name(),
+        base.getUuid(), base.getName());
+    }
+    if (declared.name() != null
+      && base.getName() != null
+      && !declared.name().equals(base.getName())) {
+      throw modelMismatch(configurationFile, declared.uuid(), declared.name(),
+        base.getUuid(), base.getName());
+    }
+  }
+
+  private static ProjectException modelMismatch(Path configurationFile, String fileUuid,
+                                                String fileName, String modelUuid,
+                                                String modelName) {
+    return new ProjectException(
+      "Модель построена не из выбранного файла конфигурации: файл " + configurationFile
+        + " (" + describe(fileName, fileUuid) + "), а модель из "
+        + describe(modelName, modelUuid)
+        + ". В проекте несколько самостоятельных конфигураций одного формата —"
+        + " укажите каталог нужной точнее.");
+  }
+
+  private static String describe(String name, String uuid) {
+    return "имя " + name + ", uuid " + uuid;
+  }
+
+  /**
+   * Читает объявленные {@code uuid} и имя конфигурации из файла выгрузки.
+   *
+   * <p>Designer хранит их как {@code <Configuration uuid="..."><Properties><Name>...};
+   * EDT — как атрибут корня и {@code <name>}. Различать форматы не нужно: имя элемента
+   * сравнивается без учёта регистра, uuid берётся из первого найденного.
+   *
+   * @param file файл конфигурации
+   * @return объявленные значения; {@code null} — значение не найдено
+   */
+  private static Declaration readDeclaration(Path file) {
+    var factory = newFactory();
+    try (var input = Files.newInputStream(file)) {
+      var reader = factory.createXMLStreamReader(input);
+      try {
+        return readDeclaration(reader);
+      } finally {
+        reader.close();
+      }
+    } catch (IOException | XMLStreamException e) {
+      return new Declaration(null, null);
+    }
+  }
+
+  /**
+   * Читает {@code uuid} и имя конфигурации из объявления.
+   *
+   * <p>Оба формата выгрузки хранят {@code uuid} на уровне не глубже второго элемента:
+   * Designer — атрибут {@code <Configuration>} внутри {@code <MetaDataObject>}, EDT —
+   * атрибут корня {@code <mdclass:Configuration>}. Имя лежит рядом
+   * ({@code <Properties><Name>} у Designer, {@code <name>} у EDT), поэтому поиск
+   * останавливается сразу после того, как найдены оба значения.
+   */
+  private static Declaration readDeclaration(XMLStreamReader reader) throws XMLStreamException {
+    String uuid = null;
+    String name = null;
+    var depth = 0;
+    while (reader.hasNext()) {
+      if (reader.next() == XMLStreamConstants.START_ELEMENT) {
+        depth++;
+        if (uuid == null) {
+          var attribute = reader.getAttributeValue(null, "uuid");
+          if (attribute != null) {
+            uuid = attribute.trim();
+          } else if ("uuid".equalsIgnoreCase(reader.getLocalName())) {
+            uuid = reader.getElementText().trim();
+            depth--;
+            continue;
+          }
+        }
+        if ("name".equalsIgnoreCase(reader.getLocalName())) {
+          name = reader.getElementText().trim();
+          depth--;
+        }
+        if (uuid != null && name != null) {
+          break;
+        }
+        // Объявление конфигурации не бывает глубже <ChildObjects>-уровня
+        if (depth > 3) {
+          break;
+        }
+      } else if (reader.getEventType() == XMLStreamConstants.END_ELEMENT) {
+        depth--;
+      }
+    }
+    return new Declaration(uuid, name);
+  }
+
+  private static XMLInputFactory newFactory() {
+    var factory = XMLInputFactory.newInstance();
+    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+    return factory;
+  }
+
+  /**
+   * Объявленные в файле конфигурации {@code uuid} и имя.
+   */
+  private record Declaration(String uuid, String name) {
+
+    private boolean hasUuidOrName() {
+      return uuid != null || name != null;
+    }
   }
 
   /**
