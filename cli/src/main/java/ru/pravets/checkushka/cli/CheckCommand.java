@@ -149,13 +149,17 @@ public final class CheckCommand implements Callable<Integer> {
   /**
    * Строгий регистронезависимый конвертер важности для опций {@code --severity} и {@code --fail-on}.
    *
-   * <p>Неизвестное значение завершает команду с ошибкой через {@link CommandLine.ParameterException};
-   * пустая строка (опция без значения) отклоняется стандартной проверкой picocli.
+   * <p>Пустое или пробельное значение (опция без значения) даёт {@code null}: fallback в
+   * {@code call()} применяет настройку по умолчанию. Неизвестное непустое значение завершает
+   * команду с ошибкой через {@link CommandLine.ParameterException}.
    */
   static final class SeverityConverter implements CommandLine.ITypeConverter<Severity> {
 
     @Override
     public Severity convert(String value) {
+      if (value.isBlank()) {
+        return null;
+      }
       for (var severity : Severity.values()) {
         if (severity.name().equalsIgnoreCase(value.trim())) {
           return severity;
@@ -173,6 +177,9 @@ public final class CheckCommand implements Callable<Integer> {
 
     @Override
     public SourceFormat convert(String value) {
+      if (value.isBlank()) {
+        return null;
+      }
       for (var format : SourceFormat.values()) {
         if (format.name().equalsIgnoreCase(value.trim())) {
           return format;

@@ -109,6 +109,24 @@ class CheckCommandTest {
       .doesNotContain("Неизвестное значение");
   }
 
+  @ParameterizedTest
+  @CsvSource(value = {
+    "--severity, ",
+    "--format, ",
+    "--fail-on, ",
+    "--severity, '  '",
+    "--format, '  '",
+    "--fail-on, '  '"
+  })
+  void blankEnumOptionFallsBackToDefault(String option, String value) {
+    var err = tapStdErr(() -> Main.createCommandLine()
+      .execute("check", projectDir.toString(), option, value));
+
+    assertThat(err)
+      .doesNotContain("Invalid value for option")
+      .doesNotContain("Неизвестное значение");
+  }
+
   @Test
   void helpIsAvailable() {
     var exitCode = Main.createCommandLine().execute("--help");
