@@ -117,7 +117,7 @@ public final class ToolFactory {
       (args, workspaces) -> {
         var workspace = workspaces.require(require(args, "workspaceFolder"));
         var checks = strings(args, "checks");
-        var minSeverity = Severity.parse(string(args, "minSeverity"), Severity.INFO);
+        var minSeverity = Severity.parse(string(args, "minSeverity"), Severity.INFO, "minSeverity");
         var limit = number(args, "limit", 200);
 
         var result = Checkushka.create().analyze(workspace.path());
