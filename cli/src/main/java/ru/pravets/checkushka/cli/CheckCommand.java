@@ -147,46 +147,12 @@ public final class CheckCommand implements Callable<Integer> {
   }
 
   /**
-   * Строгий регистронезависимый конвертер важности для опций {@code --severity} и {@code --fail-on}.
+   * Счётчик запусков анализа: тесты проверяют, что явная ошибка конфигурации
+   * останавливает команду до вызова {@link Checkushka#analyze}.
    *
-   * <p>Пустое или пробельное значение (опция без значения) даёт {@code null}: fallback в
-   * {@code call()} применяет настройку по умолчанию. Неизвестное непустое значение завершает
-   * команду с ошибкой через {@link CommandLine.ParameterException}.
+   * @return сколько раз {@code Checkushka.analyze} был вызван в этом процессе
    */
-  static final class SeverityConverter implements CommandLine.ITypeConverter<Severity> {
-
-    @Override
-    public Severity convert(String value) {
-      if (value.isBlank()) {
-        return null;
-      }
-      for (var severity : Severity.values()) {
-        if (severity.name().equalsIgnoreCase(value.trim())) {
-          return severity;
-        }
-      }
-      throw new CommandLine.TypeConversionException(
-        "Неизвестное значение: \"" + value + "\"; допустимые: BLOCKER, CRITICAL, MAJOR, MINOR, INFO");
-    }
-  }
-
-  /**
-   * Строгий регистронезависимый конвертер формата выгрузки для опции {@code --format}.
-   */
-  static final class SourceFormatConverter implements CommandLine.ITypeConverter<SourceFormat> {
-
-    @Override
-    public SourceFormat convert(String value) {
-      if (value.isBlank()) {
-        return null;
-      }
-      for (var format : SourceFormat.values()) {
-        if (format.name().equalsIgnoreCase(value.trim())) {
-          return format;
-        }
-      }
-      throw new CommandLine.TypeConversionException(
-        "Неизвестное значение: \"" + value + "\"; допустимые: AUTO, DESIGNER, EDT");
-    }
+  static int analysisRuns() {
+    return Checkushka.analysisRuns();
   }
 }

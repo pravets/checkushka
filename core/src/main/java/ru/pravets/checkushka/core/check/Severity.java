@@ -21,6 +21,7 @@
 package ru.pravets.checkushka.core.check;
 
 import ru.pravets.checkushka.core.config.ConfigException;
+import ru.pravets.checkushka.core.config.EnumParsers;
 
 /**
  * Важность замечания.
@@ -56,27 +57,6 @@ public enum Severity {
    * @throws ConfigException если значение непустое и не совпадает ни с одной важностью
    */
   public static Severity parse(String value, Severity defaultValue, String field) {
-    if (value == null || value.isBlank()) {
-      return defaultValue;
-    }
-    for (var severity : values()) {
-      if (severity.name().equalsIgnoreCase(value.trim())) {
-        return severity;
-      }
-    }
-    throw new ConfigException("Неизвестное значение " + field + ": \"" + value.trim()
-      + "\"; допустимые: " + names());
-  }
-
-  private static String names() {
-    var values = values();
-    var result = new StringBuilder();
-    for (var index = 0; index < values.length; index++) {
-      if (index > 0) {
-        result.append(", ");
-      }
-      result.append(values[index].name());
-    }
-    return result.toString();
+    return EnumParsers.parseOrThrow(values(), value, defaultValue, field);
   }
 }

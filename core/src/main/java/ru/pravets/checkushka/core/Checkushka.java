@@ -36,6 +36,8 @@ import ru.pravets.checkushka.core.source.ProjectLoader;
  */
 public final class Checkushka {
 
+  private static int analysisRuns;
+
   private final CheckushkaSettings settings;
 
   private Checkushka(CheckushkaSettings settings) {
@@ -77,6 +79,7 @@ public final class Checkushka {
    * @return результат анализа
    */
   public AnalysisResult analyze(Path projectRoot) {
+    analysisRuns++;
     var config = new ConfigLoader().load(projectRoot, settings.configPath());
     var checks = settings.checks() != null ? settings.checks() : config.checks();
     var format = settings.format() != null ? settings.format() : config.format();
@@ -86,5 +89,17 @@ public final class Checkushka {
     registry.requireKnownKeys(checks.checkKeys());
     var project = new ProjectLoader().load(projectRoot, format);
     return new CheckRunner(registry, checks).run(project);
+  }
+
+  /**
+   * Счётчик вызовов {@link #analyze(Path)} в этом процессе.
+   *
+   * <p>Используется тестами как наблюдаемый эффект: при явной ошибке конфигурации
+   * анализ не должен запускаться вовсе.
+   *
+   * @return количество запусков анализа
+   */
+  public static int analysisRuns() {
+    return analysisRuns;
   }
 }

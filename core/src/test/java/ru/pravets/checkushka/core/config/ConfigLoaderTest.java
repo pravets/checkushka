@@ -21,7 +21,6 @@
 package ru.pravets.checkushka.core.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
@@ -32,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import ru.pravets.checkushka.core.Checkushka;
 import ru.pravets.checkushka.core.check.Severity;
 import ru.pravets.checkushka.core.engine.ChecksMode;
 import ru.pravets.checkushka.core.source.SourceFormat;
@@ -88,10 +88,14 @@ class ConfigLoaderTest {
   })
   void throwsForUnknownEnumValue(String json) throws IOException {
     Files.writeString(projectDir.resolve("checkushka.json"), json);
+    var before = Checkushka.analysisRuns();
 
     assertThatThrownBy(() -> new ConfigLoader().load(projectDir, null))
       .isInstanceOf(ConfigException.class)
       .hasMessageContaining("Неизвестное значение");
+    assertThat(Checkushka.analysisRuns())
+      .as("ошибка разбора конфигурации до анализа: analyze не вызывался")
+      .isEqualTo(before);
   }
 
   @ParameterizedTest
@@ -132,8 +136,11 @@ class ConfigLoaderTest {
   void blankValuesFallBackToDefaults(String json) throws IOException {
     Files.writeString(projectDir.resolve("checkushka.json"), json);
 
-    assertThatCode(() -> new ConfigLoader().load(projectDir, null))
-      .doesNotThrowAnyException();
+    var config = new ConfigLoader().load(projectDir, null);
+
+    assertThat(config.format()).isEqualTo(SourceFormat.AUTO);
+    assertThat(config.checks().mode()).isEqualTo(ChecksMode.ON);
+    assertThat(config.checks().minSeverity()).isEqualTo(Severity.INFO);
   }
 
   @Test

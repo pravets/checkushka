@@ -56,10 +56,12 @@ class CheckCommandTest {
 
   @Test
   void returnsErrorForMissingExplicitConfig() {
+    var before = CheckCommand.analysisRuns();
     var exitCode = Main.createCommandLine()
       .execute("check", projectDir.toString(), "--config", "definitely-missing.json");
 
     assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
+    assertThat(CheckCommand.analysisRuns()).as("анализ не запускается").isEqualTo(before);
   }
 
   @ParameterizedTest
@@ -69,10 +71,12 @@ class CheckCommandTest {
     "--fail-on, MAJORLY"
   })
   void returnsErrorForUnknownEnumOption(String option, String value) {
+    var before = CheckCommand.analysisRuns();
     var exitCode = Main.createCommandLine()
       .execute("check", projectDir.toString(), option, value);
 
     assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
+    assertThat(CheckCommand.analysisRuns()).as("анализ не запускается").isEqualTo(before);
   }
 
   @ParameterizedTest

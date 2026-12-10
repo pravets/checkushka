@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import ru.pravets.checkushka.core.config.ConfigException;
+import ru.pravets.checkushka.core.config.EnumParsers;
 
 /**
  * Формат выгрузки конфигурации.
@@ -79,27 +80,6 @@ public enum SourceFormat {
    * @throws ConfigException если значение непустое и не совпадает ни с одним форматом
    */
   public static SourceFormat parse(String value, SourceFormat defaultValue, String field) {
-    if (value == null || value.isBlank()) {
-      return defaultValue;
-    }
-    for (var format : values()) {
-      if (format.name().equalsIgnoreCase(value.trim())) {
-        return format;
-      }
-    }
-    throw new ConfigException("Неизвестное значение " + field + ": \"" + value.trim()
-      + "\"; допустимые: " + names());
-  }
-
-  private static String names() {
-    var values = values();
-    var result = new StringBuilder();
-    for (var index = 0; index < values.length; index++) {
-      if (index > 0) {
-        result.append(", ");
-      }
-      result.append(values[index].name());
-    }
-    return result.toString();
+    return EnumParsers.parseOrThrow(values(), value, defaultValue, field);
   }
 }

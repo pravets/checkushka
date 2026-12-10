@@ -21,6 +21,7 @@
 package ru.pravets.checkushka.core.engine;
 
 import ru.pravets.checkushka.core.config.ConfigException;
+import ru.pravets.checkushka.core.config.EnumParsers;
 
 /**
  * Режим включения проверок, совпадающий по смыслу с режимом диагностик BSL LS.
@@ -55,27 +56,6 @@ public enum ChecksMode {
    * @throws ConfigException если значение непустое и не совпадает ни с одним режимом
    */
   public static ChecksMode parse(String value, ChecksMode defaultValue, String field) {
-    if (value == null || value.isBlank()) {
-      return defaultValue;
-    }
-    for (var mode : values()) {
-      if (mode.name().equalsIgnoreCase(value.trim())) {
-        return mode;
-      }
-    }
-    throw new ConfigException("Неизвестное значение " + field + ": \"" + value.trim()
-      + "\"; допустимые: " + names());
-  }
-
-  private static String names() {
-    var values = values();
-    var result = new StringBuilder();
-    for (var index = 0; index < values.length; index++) {
-      if (index > 0) {
-        result.append(", ");
-      }
-      result.append(values[index].name());
-    }
-    return result.toString();
+    return EnumParsers.parseOrThrow(values(), value, defaultValue, field);
   }
 }
