@@ -22,6 +22,7 @@ package ru.pravets.checkushka.core;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import ru.pravets.checkushka.core.config.ConfigLoader;
 import ru.pravets.checkushka.core.engine.CheckRegistry;
 import ru.pravets.checkushka.core.engine.CheckRunner;
@@ -35,6 +36,8 @@ import ru.pravets.checkushka.core.source.ProjectLoader;
  * настроек одновременно с изменением конфигурационных файлов.
  */
 public final class Checkushka {
+
+  private static final AtomicInteger ANALYSIS_RUNS = new AtomicInteger();
 
   private final CheckushkaSettings settings;
 
@@ -77,6 +80,7 @@ public final class Checkushka {
    * @return результат анализа
    */
   public AnalysisResult analyze(Path projectRoot) {
+    ANALYSIS_RUNS.incrementAndGet();
     var config = new ConfigLoader().load(projectRoot, settings.configPath());
     var checks = settings.checks() != null ? settings.checks() : config.checks();
     var format = settings.format() != null ? settings.format() : config.format();
@@ -86,5 +90,17 @@ public final class Checkushka {
     registry.requireKnownKeys(checks.checkKeys());
     var project = new ProjectLoader().load(projectRoot, format);
     return new CheckRunner(registry, checks).run(project);
+  }
+
+  /**
+   * Счётчик вызовов {@link #analyze(Path)} в этом процессе.
+   *
+   * <p>Используется тестами как наблюдаемый эффект: при явной ошибке конфигурации
+   * анализ не должен запускаться вовсе.
+   *
+   * @return количество запусков анализа
+   */
+  public static int analysisRuns() {
+    return ANALYSIS_RUNS.get();
   }
 }

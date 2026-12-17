@@ -83,8 +83,9 @@ public final class CheckCommand implements Callable<Integer> {
   @CommandLine.Option(
     names = "--severity",
     paramLabel = "<уровень>",
+    converter = SeverityConverter.class,
     description = "Минимальная важность замечаний в отчёте: BLOCKER, CRITICAL, MAJOR, MINOR, INFO.")
-  private String severity;
+  private Severity severity;
 
   @CommandLine.Option(
     names = "--checks",
@@ -96,15 +97,16 @@ public final class CheckCommand implements Callable<Integer> {
   @CommandLine.Option(
     names = "--format",
     paramLabel = "<формат>",
+    converter = SourceFormatConverter.class,
     description = "Формат выгрузки: auto, designer, edt.")
-  private String format;
+  private SourceFormat format;
 
   @CommandLine.Option(
     names = "--fail-on",
     paramLabel = "<уровень>",
-    defaultValue = "MINOR",
+    converter = SeverityConverter.class,
     description = "Порог важности, при котором команда возвращает код 1.")
-  private String failOn;
+  private Severity failOn;
 
   @Override
   public Integer call() {
@@ -119,12 +121,12 @@ public final class CheckCommand implements Callable<Integer> {
         limited ? Set.copyOf(checks) : base.checkKeys(),
         base.parameters(),
         base.severityOverrides(),
-        Severity.parse(severity, base.minSeverity()),
+        severity != null ? severity : base.minSeverity(),
         base.ignore(),
         base.disabledChecks());
 
       var result = Checkushka
-        .with(new CheckushkaSettings(configPath, SourceFormat.parse(format, null), settings))
+        .with(new CheckushkaSettings(configPath, format, settings))
         .analyze(root);
 
       var out = System.out;
@@ -137,10 +139,30 @@ public final class CheckCommand implements Callable<Integer> {
         System.err.println("Анализ неполный: ошибки выполнения проверок: " + result.failures().size());
         return EXIT_ERROR;
       }
-      return result.countAtLeast(Severity.parse(failOn, Severity.MINOR)) > 0 ? EXIT_ISSUES : EXIT_OK;
+      return result.countAtLeast(failOn != null ? failOn : Severity.MINOR) > 0 ? EXIT_ISSUES : EXIT_OK;
     } catch (ConfigException | ProjectException | IllegalArgumentException e) {
       System.err.println("Ошибка: " + e.getMessage());
       return EXIT_ERROR;
+    }
+  }
+
+  /**
+   * Конвертер {@link Severity} для опций {@code --severity} и {@code --fail-on}.
+   */
+  static final class SeverityConverter extends EnumConverter<Severity> {
+
+    SeverityConverter() {
+      super(Severity.values());
+    }
+  }
+
+  /**
+   * Конвертер {@link SourceFormat} для опции {@code --format}.
+   */
+  static final class SourceFormatConverter extends EnumConverter<SourceFormat> {
+
+    SourceFormatConverter() {
+      super(SourceFormat.values());
     }
   }
 }

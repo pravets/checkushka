@@ -23,6 +23,8 @@ package ru.pravets.checkushka.core.source;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import ru.pravets.checkushka.core.config.ConfigException;
+import ru.pravets.checkushka.core.config.EnumParsers;
 
 /**
  * Формат выгрузки конфигурации.
@@ -68,19 +70,16 @@ public enum SourceFormat {
   /**
    * Разбирает формат по имени без учёта регистра.
    *
+   * <p>Пустое или неуказанное значение даёт {@code defaultValue}; неизвестное непустое
+   * значение — ошибку {@link ConfigException} с именем поля и ошибочным значением.
+   *
    * @param value        значение
    * @param defaultValue формат по умолчанию
+   * @param field        имя опции или поля конфигурации для сообщения об ошибке
    * @return формат
+   * @throws ConfigException если значение непустое и не совпадает ни с одним форматом
    */
-  public static SourceFormat parse(String value, SourceFormat defaultValue) {
-    if (value == null || value.isBlank()) {
-      return defaultValue;
-    }
-    for (var format : values()) {
-      if (format.name().equalsIgnoreCase(value.trim())) {
-        return format;
-      }
-    }
-    return defaultValue;
+  public static SourceFormat parse(String value, SourceFormat defaultValue, String field) {
+    return EnumParsers.parseOrThrow(values(), value, defaultValue, field);
   }
 }
