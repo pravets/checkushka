@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import ru.pravets.checkushka.core.Checkushka;
 
 class CheckCommandTest {
 
@@ -56,12 +57,12 @@ class CheckCommandTest {
 
   @Test
   void returnsErrorForMissingExplicitConfig() {
-    var before = CheckCommand.analysisRuns();
+    var before = Checkushka.analysisRuns();
     var exitCode = Main.createCommandLine()
       .execute("check", projectDir.toString(), "--config", "definitely-missing.json");
 
     assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
-    assertThat(CheckCommand.analysisRuns()).as("анализ не запускается").isEqualTo(before);
+    assertThat(Checkushka.analysisRuns()).as("анализ не запускается").isEqualTo(before);
   }
 
   @ParameterizedTest
@@ -71,12 +72,12 @@ class CheckCommandTest {
     "--fail-on, MAJORLY"
   })
   void returnsErrorForUnknownEnumOption(String option, String value) {
-    var before = CheckCommand.analysisRuns();
+    var before = Checkushka.analysisRuns();
     var exitCode = Main.createCommandLine()
       .execute("check", projectDir.toString(), option, value);
 
     assertThat(exitCode).isEqualTo(CheckCommand.EXIT_ERROR);
-    assertThat(CheckCommand.analysisRuns()).as("анализ не запускается").isEqualTo(before);
+    assertThat(Checkushka.analysisRuns()).as("анализ не запускается").isEqualTo(before);
   }
 
   @ParameterizedTest
@@ -104,31 +105,37 @@ class CheckCommandTest {
   }
 
   @Test
-  void acceptsEnumOptionInLowerCase() {
-    var err = tapStdErr(() -> Main.createCommandLine()
-      .execute("check", projectDir.toString(), "--severity", "major"));
+  void acceptsEnumOptionInLowerCase() throws IOException {
+    var project = createValidProject();
+    var before = Checkushka.analysisRuns();
 
-    assertThat(err)
-      .doesNotContain("Invalid value for option '--severity'")
-      .doesNotContain("Неизвестное значение");
+    var exitCode = Main.createCommandLine()
+      .execute("check", project.toString(), "--severity", "major");
+
+    assertThat(exitCode).isEqualTo(CheckCommand.EXIT_OK);
+    assertThat(Checkushka.analysisRuns()).as("анализ выполнился").isGreaterThan(before);
   }
 
   @ParameterizedTest
   @CsvSource(value = {
-    "--severity, ",
-    "--format, ",
-    "--fail-on, ",
+    "--severity, ''",
+    "--format, ''",
+    "--fail-on, ''",
     "--severity, '  '",
     "--format, '  '",
     "--fail-on, '  '"
   })
-  void blankEnumOptionFallsBackToDefault(String option, String value) {
-    var err = tapStdErr(() -> Main.createCommandLine()
-      .execute("check", projectDir.toString(), option, value));
+  void blankEnumOptionFallsBackToDefault(String option, String value) throws IOException {
+    var project = createValidProject();
+    var before = Checkushka.analysisRuns();
 
-    assertThat(err)
-      .doesNotContain("Invalid value for option")
-      .doesNotContain("Неизвестное значение");
+    var exitCode = Main.createCommandLine()
+      .execute("check", project.toString(), option, value);
+
+    assertThat(exitCode)
+      .as("пустое значение опции %s даёт default и успешный анализ", option)
+      .isEqualTo(CheckCommand.EXIT_OK);
+    assertThat(Checkushka.analysisRuns()).as("анализ выполнился").isGreaterThan(before);
   }
 
   @Test
@@ -161,5 +168,30 @@ class CheckCommandTest {
     } finally {
       System.setErr(original);
     }
+  }
+
+  /**
+   * Создаёт минимальный валидный Designer-проект без замечаний: конфигурация «Тест»
+   * и конфиг, оставляющий только проверку YoLetterInMetadata (буквы «ё» в имени нет).
+   *
+   * @return каталог проекта
+   * @throws IOException если не удалось записать файлы
+   */
+  private Path createValidProject() throws IOException {
+    var project = Files.createDirectories(projectDir.resolve("valid-project"));
+    Files.writeString(project.resolve("Configuration.xml"), """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core" version="2.20">
+        <Configuration uuid="00000000-0000-0000-0000-000000000042">
+          <Properties>
+            <Name>Тест</Name>
+          </Properties>
+          <ChildObjects/>
+        </Configuration>
+      </MetaDataObject>
+      """);
+    Files.writeString(project.resolve("checkushka.json"),
+      "{\"checks\": {\"mode\": \"only\", \"keys\": [\"YoLetterInMetadata\"]}}");
+    return project;
   }
 }

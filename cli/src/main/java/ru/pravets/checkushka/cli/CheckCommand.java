@@ -147,12 +147,22 @@ public final class CheckCommand implements Callable<Integer> {
   }
 
   /**
-   * Счётчик запусков анализа: тесты проверяют, что явная ошибка конфигурации
-   * останавливает команду до вызова {@link Checkushka#analyze}.
-   *
-   * @return сколько раз {@code Checkushka.analyze} был вызван в этом процессе
+   * Конвертер {@link Severity} для опций {@code --severity} и {@code --fail-on}.
    */
-  static int analysisRuns() {
-    return Checkushka.analysisRuns();
+  static final class SeverityConverter extends EnumConverter<Severity> {
+
+    SeverityConverter() {
+      super(Severity.values());
+    }
+  }
+
+  /**
+   * Конвертер {@link SourceFormat} для опции {@code --format}.
+   */
+  static final class SourceFormatConverter extends EnumConverter<SourceFormat> {
+
+    SourceFormatConverter() {
+      super(SourceFormat.values());
+    }
   }
 }

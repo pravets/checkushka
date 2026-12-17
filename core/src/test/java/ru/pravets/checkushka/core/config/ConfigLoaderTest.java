@@ -141,6 +141,9 @@ class ConfigLoaderTest {
     assertThat(config.format()).isEqualTo(SourceFormat.AUTO);
     assertThat(config.checks().mode()).isEqualTo(ChecksMode.ON);
     assertThat(config.checks().minSeverity()).isEqualTo(Severity.INFO);
+    assertThat(config.checks().severityFor("MetadataOrder", Severity.MINOR))
+      .as("пустой severity-override даёт default")
+      .isEqualTo(Severity.MINOR);
   }
 
   @Test

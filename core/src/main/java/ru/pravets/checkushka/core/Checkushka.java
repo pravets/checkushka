@@ -22,6 +22,7 @@ package ru.pravets.checkushka.core;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import ru.pravets.checkushka.core.config.ConfigLoader;
 import ru.pravets.checkushka.core.engine.CheckRegistry;
 import ru.pravets.checkushka.core.engine.CheckRunner;
@@ -36,7 +37,7 @@ import ru.pravets.checkushka.core.source.ProjectLoader;
  */
 public final class Checkushka {
 
-  private static int analysisRuns;
+  private static final AtomicInteger ANALYSIS_RUNS = new AtomicInteger();
 
   private final CheckushkaSettings settings;
 
@@ -79,7 +80,7 @@ public final class Checkushka {
    * @return результат анализа
    */
   public AnalysisResult analyze(Path projectRoot) {
-    analysisRuns++;
+    ANALYSIS_RUNS.incrementAndGet();
     var config = new ConfigLoader().load(projectRoot, settings.configPath());
     var checks = settings.checks() != null ? settings.checks() : config.checks();
     var format = settings.format() != null ? settings.format() : config.format();
@@ -100,6 +101,6 @@ public final class Checkushka {
    * @return количество запусков анализа
    */
   public static int analysisRuns() {
-    return analysisRuns;
+    return ANALYSIS_RUNS.get();
   }
 }

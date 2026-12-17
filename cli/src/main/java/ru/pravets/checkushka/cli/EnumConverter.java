@@ -21,10 +21,8 @@
 package ru.pravets.checkushka.cli;
 
 import picocli.CommandLine;
-import ru.pravets.checkushka.core.check.Severity;
 import ru.pravets.checkushka.core.config.ConfigException;
 import ru.pravets.checkushka.core.config.EnumParsers;
-import ru.pravets.checkushka.core.source.SourceFormat;
 
 /**
  * Строгий регистронезависимый конвертер enum для опций командной строки.
@@ -58,25 +56,5 @@ class EnumConverter<T extends Enum<T>> implements CommandLine.ITypeConverter<T> 
       // picocli добавит имя опции и завершит разбор с exit 2.
       throw new CommandLine.TypeConversionException(e.getMessage());
     }
-  }
-}
-
-/**
- * Конвертер {@link Severity} для опций {@code --severity} и {@code --fail-on}.
- */
-final class SeverityConverter extends EnumConverter<Severity> {
-
-  SeverityConverter() {
-    super(Severity.values());
-  }
-}
-
-/**
- * Конвертер {@link SourceFormat} для опции {@code --format}.
- */
-final class SourceFormatConverter extends EnumConverter<SourceFormat> {
-
-  SourceFormatConverter() {
-    super(SourceFormat.values());
   }
 }
