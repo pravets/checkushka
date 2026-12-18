@@ -1,3 +1,5 @@
+import org.gradle.process.CommandLineArgumentProvider
+
 plugins {
     `java-library`
     application
@@ -42,9 +44,22 @@ tasks.build {
     dependsOn(tasks.shadowJar)
 }
 
-// Тест MCP запускает fat-jar как отдельный процесс, поэтому jar должен быть собран заранее
+// Тест MCP запускает fat-jar как отдельный процесс: jar должен быть собран заранее,
+// а тесту передаётся точный путь артефакта текущей сборки — иначе среди старых
+// *-exec.jar в build/libs он мог бы выбрать произвольный (issue #55).
+// Значения вычисляются на execution phase через jvmArgumentProviders:
+// systemProperty не разворачивает Provider в Gradle 9.9.
 tasks.named<Test>("test") {
     dependsOn(tasks.shadowJar)
+    val execJarPath = tasks.shadowJar.flatMap { it.archiveFile }.map { it.asFile.absolutePath }
+    val projectVersion = project.version.toString()
+    inputs.file(execJarPath).withPropertyName("execJar")
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf(
+            "-Dcheckushka.execJar=${execJarPath.get()}",
+            "-Dcheckushka.version=$projectVersion"
+        )
+    })
 }
 
 dependencies {
