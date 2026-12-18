@@ -30,6 +30,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
@@ -106,7 +107,9 @@ class ExecJarMcpTest {
     // Имя заканчивается на -exec.jar (подходил бы старому фильтру) и сортируется
     // раньше настоящего артефакта — старый findFirst() мог выбрать именно его.
     var decoy = jar.resolveSibling("aaa-decoy-exec.jar");
-    Files.write(decoy, "это не jar".getBytes(StandardCharsets.UTF_8));
+    // CREATE_NEW: если файл с таким именем уже существует, тест упадёт, а не перезапишет чужой файл
+    Files.write(decoy, "это не jar".getBytes(StandardCharsets.UTF_8),
+      StandardOpenOption.CREATE_NEW);
     try {
       assertThat(decoy.getFileName().toString()).isLessThan(jar.getFileName().toString());
       assertThatThrownBy(() -> new JarFile(decoy.toFile())).isInstanceOf(ZipException.class);
